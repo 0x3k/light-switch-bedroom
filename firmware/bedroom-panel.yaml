@@ -13,15 +13,12 @@ substitutions:
   name: bedroom-panel
   friendly_name: Bedroom Panel
 
-  # ---- Home Assistant entities: edit these to match your setup ----
-  # The 3 fixtures in the room (comma-separated).
-  room_lights: "light.bedroom_fixture_1, light.bedroom_fixture_2, light.bedroom_fixture_3"
-  # The nightstand lamp.
-  nightstand_light: "light.bedroom_nightstand"
-  # The lights that key C recolors.
-  color_lights: "light.bedroom_fixture_1, light.bedroom_fixture_2, light.bedroom_fixture_3"
+  # ---- Home Assistant entities: set in secrets.yaml (kept out of git) ----
+  room_lights: !secret bedroom_panel_room_lights
+  nightstand_light: !secret bedroom_panel_nightstand_light
+  color_lights: !secret bedroom_panel_color_lights
   # The "default" color for key C, as a color temperature in kelvin.
-  default_kelvin: "2700"
+  default_kelvin: "3400"
 
   # ---- Panel LED wiring ----
   # "false" = common-cathode RGB LED (long leg to GND)

@@ -59,18 +59,17 @@ The light bar blips when a press is sent. It flashes red if Home Assistant is no
 
 The firmware is plain ESPHome; it validates and compiles on ESPHome 2026.12.
 
-1. At the top of `firmware/bedroom-panel.yaml`, set the light entity IDs (`room_lights`, `nightstand_light`, `color_lights`).
-2. Set up the secrets:
+1. Set up the secrets: Wi-Fi, the API key, and the light entity IDs (`bedroom_panel_room_lights`, `bedroom_panel_nightstand_light`, `bedroom_panel_color_lights`), so none of them are committed.
    - **ESPHome Device Builder in Home Assistant:** add the keys from `secrets.example.yaml` to its secrets.
    - **Local CLI:** copy the file to `firmware/secrets.yaml` and fill it in.
 
    Generate the API key with `openssl rand -base64 32`.
-3. Flash the first time over USB:
+2. Flash the first time over USB:
    - **Device Builder:** create a new device, paste the YAML, then choose Install, then Plug into this computer.
    - **CLI:** run `uvx --from esphome esphome run firmware/bedroom-panel.yaml`.
 
    Later updates go over Wi-Fi.
-4. Home Assistant discovers the device. Add it, then open **Settings → Devices & services → ESPHome → Bedroom Panel → Configure**. Turn on **Allow the device to perform Home Assistant actions**. Without it, keys A, B and C single/long do nothing.
+3. Home Assistant discovers the device. Add it, then open **Settings → Devices & services → ESPHome → Bedroom Panel → Configure**. Turn on **Allow the device to perform Home Assistant actions**. Without it, keys A, B and C single/long do nothing.
 
 The device also shows up in Home Assistant with:
 - **Panel light:** the light bar, so you can automate it, e.g. dim at night.
