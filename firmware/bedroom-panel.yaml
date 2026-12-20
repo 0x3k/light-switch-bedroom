@@ -1,0 +1,340 @@
+# Bedroom light panel: a 3-key Wi-Fi controller for Home Assistant.
+# Board: NodeMCU v2 (ESP8266, CP2102). Wiring: docs/wiring.md.
+#
+#   Key A  single: room lights on    long: room lights off    double: ALL lights in the house off
+#   Key B  single: nightstand on     long: nightstand off     double: panel LED on/off
+#   Key C  single: next color preset long: default color      double: next panel LED color
+#
+# Home Assistant side: after adopting the device, open
+#   Settings > Devices & services > ESPHome > Bedroom Panel > Configure
+# and enable "Allow the device to perform Home Assistant actions".
+
+substitutions:
+  name: bedroom-panel
+  friendly_name: Bedroom Panel
+
+  # ---- Home Assistant entities: edit these to match your setup ----
+  # The 3 fixtures in the room (comma-separated).
+  room_lights: "light.bedroom_fixture_1, light.bedroom_fixture_2, light.bedroom_fixture_3"
+  # The nightstand lamp.
+  nightstand_light: "light.bedroom_nightstand"
+  # The lights that key C recolors.
+  color_lights: "light.bedroom_fixture_1, light.bedroom_fixture_2, light.bedroom_fixture_3"
+  # The "default" color for key C, as a color temperature in kelvin.
+  default_kelvin: "2700"
+
+  # ---- Panel LED wiring ----
+  # "false" = common-cathode RGB LED (long leg to GND)
+  # "true"  = common-anode RGB LED (long leg to 3V3)
+  led_common_anode: "false"
+
+  # ---- Press timing ----
+  long_press: 600ms   # hold at least this long for "long"
+  double_gap: 300ms   # max pause between the two taps of a double tap
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp8266:
+  board: nodemcuv2
+  # Keep the panel LED state and the color presets across power cuts.
+  restore_from_flash: true
+
+logger:
+  level: INFO
+
+api:
+  encryption:
+    key: !secret bedroom_panel_api_key
+
+ota:
+  # Updates are encrypted with the api key above.
+  - platform: esphome
+    encryption: {}
+
+wifi:
+  ssid: !secret iot_wifi_ssid
+  password: !secret iot_wifi_password
+  # Keep the radio awake so the first press after a quiet period is not delayed.
+  power_save_mode: none
+  ap:
+    ssid: "Bedroom Panel Fallback"
+    password: !secret bedroom_panel_fallback_password
+
+captive_portal:
+
+globals:
+  # Index into the panel LED color list (see script led_next_color).
+  - id: led_preset
+    type: int
+    restore_value: true
+    initial_value: "0"
+
+# ---------------------------------------------------------------- panel LED
+# Two 5 mm RGB LEDs in parallel, each color leg through its own resistor.
+output:
+  - platform: esp8266_pwm
+    id: led_r
+    pin: D5
+    frequency: 1000 Hz
+    inverted: ${led_common_anode}
+  - platform: esp8266_pwm
+    id: led_g
+    pin: D6
+    frequency: 1000 Hz
+    inverted: ${led_common_anode}
+  - platform: esp8266_pwm
+    id: led_b
+    pin: D7
+    frequency: 1000 Hz
+    inverted: ${led_common_anode}
+
+light:
+  - platform: rgb
+    id: panel_led
+    name: "Panel light"
+    icon: mdi:led-strip-variant
+    red: led_r
+    green: led_g
+    blue: led_b
+    restore_mode: RESTORE_DEFAULT_ON
+    default_transition_length: 300ms
+
+# ------------------------------------------------- room light color presets
+# Key C cycles through these. "default" means default_kelvin; the others are
+# CSS color names that Home Assistant understands (light.turn_on color_name).
+# The select also shows up in Home Assistant, so you can pick a preset there.
+select:
+  - platform: template
+    id: room_color
+    name: "Room color preset"
+    icon: mdi:palette
+    options:
+      - "default"
+      - "darkorange"
+      - "orangered"
+      - "mediumpurple"
+      - "dodgerblue"
+    initial_option: "default"
+    optimistic: true
+    restore_value: true
+    set_action:
+      - if:
+          condition:
+            api.connected:
+          then:
+            - if:
+                condition:
+                  lambda: 'return x == "default";'
+                then:
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${color_lights}
+                        color_temp_kelvin: ${default_kelvin}
+                else:
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${color_lights}
+                        color_name: !lambda "return x;"
+            - script.execute: ack
+          else:
+            - script.execute: nack
+
+# ------------------------------------------------------------------ scripts
+script:
+  # Call a light action in Home Assistant, with LED feedback.
+  - id: ha_light
+    mode: queued
+    parameters:
+      svc: string
+      targets: string
+    then:
+      - if:
+          condition:
+            api.connected:
+          then:
+            - homeassistant.action:
+                action: !lambda "return svc;"
+                data:
+                  entity_id: !lambda "return targets;"
+            - script.execute: ack
+          else:
+            - script.execute: nack
+
+  # A short bright blip to confirm a press. Skipped while the LED is off,
+  # so the panel stays dark at night.
+  - id: ack
+    mode: restart
+    then:
+      - if:
+          condition:
+            light.is_on: panel_led
+          then:
+            - light.turn_on:
+                id: panel_led
+                brightness: 100%
+                flash_length: 150ms
+
+  # A red flash: the press did nothing because Home Assistant is not connected.
+  - id: nack
+    mode: restart
+    then:
+      - light.turn_on:
+          id: panel_led
+          red: 100%
+          green: 0%
+          blue: 0%
+          brightness: 60%
+          flash_length: 400ms
+
+  # Advance the panel LED to the next color. Brightness is left as it is.
+  - id: led_next_color
+    mode: restart
+    then:
+      - lambda: |-
+          // {red, green, blue}, 0..1
+          static const float COLORS[][3] = {
+            {1.00f, 0.45f, 0.12f},  // warm white
+            {1.00f, 0.22f, 0.00f},  // amber
+            {1.00f, 0.00f, 0.00f},  // night red
+            {0.00f, 0.80f, 0.50f},  // teal
+            {0.10f, 0.25f, 1.00f},  // blue
+            {0.60f, 0.10f, 1.00f},  // purple
+            {1.00f, 0.10f, 0.45f},  // pink
+          };
+          const int count = sizeof(COLORS) / sizeof(COLORS[0]);
+          id(led_preset) = (id(led_preset) + 1) % count;
+          const float *c = COLORS[id(led_preset)];
+          auto call = id(panel_led).turn_on();
+          call.set_rgb(c[0], c[1], c[2]);
+          call.perform();
+
+# --------------------------------------------------------------------- keys
+# Each key switches its pin to GND. Pattern order matters: double, long, single.
+binary_sensor:
+  - platform: gpio
+    id: key_a
+    internal: true
+    pin:
+      number: D1
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on_off: 20ms
+    on_multi_click:
+      - timing: # double tap: every light in the house off
+          - ON for at most 400ms
+          - OFF for at most ${double_gap}
+          - ON for at most 400ms
+          - OFF for at least 50ms
+        then:
+          - script.execute:
+              id: ha_light
+              svc: light.turn_off
+              targets: all
+      - timing: # long press: room lights off (fires while held)
+          - ON for at least ${long_press}
+        then:
+          - script.execute:
+              id: ha_light
+              svc: light.turn_off
+              targets: ${room_lights}
+      - timing: # single tap: room lights on
+          - ON for at most ${long_press}
+          - OFF for at least ${double_gap}
+        then:
+          - script.execute:
+              id: ha_light
+              svc: light.turn_on
+              targets: ${room_lights}
+
+  - platform: gpio
+    id: key_b
+    internal: true
+    pin:
+      number: D2
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on_off: 20ms
+    on_multi_click:
+      - timing: # double tap: panel LED on/off
+          - ON for at most 400ms
+          - OFF for at most ${double_gap}
+          - ON for at most 400ms
+          - OFF for at least 50ms
+        then:
+          - light.toggle: panel_led
+      - timing: # long press: nightstand off
+          - ON for at least ${long_press}
+        then:
+          - script.execute:
+              id: ha_light
+              svc: light.turn_off
+              targets: ${nightstand_light}
+      - timing: # single tap: nightstand on
+          - ON for at most ${long_press}
+          - OFF for at least ${double_gap}
+        then:
+          - script.execute:
+              id: ha_light
+              svc: light.turn_on
+              targets: ${nightstand_light}
+
+  # D3 is GPIO0, a boot strapping pin with a pull-up already on the board.
+  # Do not hold key C while plugging the panel in, or it boots into flash mode.
+  - platform: gpio
+    id: key_c
+    internal: true
+    pin:
+      number: D3
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    filters:
+      - delayed_on_off: 20ms
+    on_multi_click:
+      - timing: # double tap: next panel LED color
+          - ON for at most 400ms
+          - OFF for at most ${double_gap}
+          - ON for at most 400ms
+          - OFF for at least 50ms
+        then:
+          - script.execute: led_next_color
+      - timing: # long press: room lights back to the default color
+          - ON for at least ${long_press}
+        then:
+          - select.set:
+              id: room_color
+              option: "default"
+      - timing: # single tap: next room color preset
+          - ON for at most ${long_press}
+          - OFF for at least ${double_gap}
+        then:
+          - select.next:
+              id: room_color
+              cycle: true
+
+  - platform: status
+    name: "Status"
+
+# -------------------------------------------------------------- diagnostics
+sensor:
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 60s
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 300s
+
+button:
+  - platform: restart
+    name: "Restart"

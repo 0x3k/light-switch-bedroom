@@ -1,0 +1,12 @@
+# ESPHome
+firmware/secrets.yaml
+firmware/.esphome/
+.esphome/
+
+# Python / CAD tooling
+.venv/
+__pycache__/
+cad/out/preview/
+
+# macOS
+.DS_Store
