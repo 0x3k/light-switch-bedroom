@@ -55,7 +55,7 @@ Why these resistor values: the owner's LEDs measured **red 2.01 V, green 2.91 V,
 
 Green and blue have only about 0.3 V of headroom at 3.3 V. So their brightness varies more from LED to LED, and their resistors have to be small.
 - **Don't go lower:** 33 Ω on green or blue would push a pin past 12 mA in the worst case. Up to 68 Ω on green/blue and 220 Ω on red is fine, just dimmer.
-- **Brightness:** the firmware starts the bar at 60%, in warm white.
+- **Brightness:** the firmware starts the bar at full brightness, in warm white.
 - **If you ever want it much brighter:** add three small transistors and run the LED from 5 V. Smaller resistors are the wrong fix.
 
 To get a neutral white, adjust the colors in Home Assistant or the `COLORS` table in the firmware.

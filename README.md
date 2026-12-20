@@ -102,7 +102,7 @@ The light bar is also the panel's status light. It uses the same colors everywhe
 
 | You see | Means |
 |---|---|
-| A short bright blip | Home Assistant did it. Only while the panel light is on, so it stays dark at night. |
+| A short bright blip (a short dip when the bar is already at full) | Home Assistant did it. Only while the panel light is on, so it stays dark at night. |
 | 3 orange blinks | Not sent: no Wi-Fi |
 | 3 blue blinks | Not sent: Home Assistant isn't connected |
 | 3 red blinks | Home Assistant refused it. The reason is in **Last action error**, e.g. a mistyped action or the "Allow the device to perform Home Assistant actions" option turned off. |

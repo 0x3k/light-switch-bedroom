@@ -48,7 +48,7 @@ substitutions:
   # 1 blue = no Home Assistant, 2 purple = Home Assistant connected (startup),
   # 3 green = ready / back online, 4 red = Home Assistant refused a key press.
   status_colors: "{ {1.00f, 0.30f, 0.00f}, {0.00f, 0.25f, 1.00f}, {0.70f, 0.00f, 1.00f}, {0.00f, 1.00f, 0.00f}, {1.00f, 0.00f, 0.00f} }"
-  status_brightness: "0.6"        # 0..1, while the panel light is on
+  status_brightness: "1.0"        # 0..1, while the panel light is on
   status_brightness_dark: "0.15"  # 0..1, while it is off (night); 0 keeps the bar dark
   alert_after: "30"               # seconds a lost connection lasts before the bar shows it
   boot_rainbow_time: 3s           # startup: rainbow before the first status color
@@ -161,10 +161,10 @@ light:
     green: led_g
     blue: led_b
     restore_mode: RESTORE_DEFAULT_ON
-    # First boot only: warm white at 60%. After that the last setting is restored.
+    # First boot only: warm white at full brightness. After that the last setting is restored.
     initial_state:
       state: true
-      brightness: 60%
+      brightness: 100%
       red: 100%
       green: 45%
       blue: 12%
@@ -308,8 +308,9 @@ script:
           else:
             - script.execute: nack
 
-  # Home Assistant did it: a short bright blip. Skipped while the panel light is
-  # off (so it stays dark at night) and while the bar shows a status.
+  # Home Assistant did it: a short bright blip, or a short dip when the light is
+  # already near full brightness. Skipped while the panel light is off (so it
+  # stays dark at night) and while the bar shows a status.
   - id: ack
     mode: restart
     then:
@@ -321,7 +322,7 @@ script:
           then:
             - light.turn_on:
                 id: panel_led
-                brightness: 100%
+                brightness: !lambda "return id(panel_led).remote_values.get_brightness() < 0.8f ? 1.0f : 0.3f;"
                 flash_length: 150ms
 
   # The press couldn't be sent: 3 blinks in the color of what is missing,
