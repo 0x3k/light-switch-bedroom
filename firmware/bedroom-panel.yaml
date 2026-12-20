@@ -151,7 +151,8 @@ select:
 
 # ------------------------------------------------------------------ scripts
 script:
-  # Call a light action in Home Assistant, with LED feedback.
+  # Call a Home Assistant action, with LED feedback. Room and nightstand use
+  # homeassistant.turn_on/off, which works for lights and switches (smart plugs) alike.
   - id: ha_light
     mode: queued
     parameters:
@@ -243,12 +244,17 @@ binary_sensor:
               id: ha_light
               svc: light.turn_off
               targets: all
+          # light.turn_off skips switches (smart plugs), so turn this room's off too.
+          - script.execute:
+              id: ha_light
+              svc: homeassistant.turn_off
+              targets: "${room_lights}, ${nightstand_light}"
       - timing: # long press: room lights off (fires while held)
           - ON for at least ${long_press}
         then:
           - script.execute:
               id: ha_light
-              svc: light.turn_off
+              svc: homeassistant.turn_off
               targets: ${room_lights}
       - timing: # single tap: room lights on
           - ON for at most ${long_press}
@@ -256,7 +262,7 @@ binary_sensor:
         then:
           - script.execute:
               id: ha_light
-              svc: light.turn_on
+              svc: homeassistant.turn_on
               targets: ${room_lights}
 
   - platform: gpio
@@ -283,7 +289,7 @@ binary_sensor:
         then:
           - script.execute:
               id: ha_light
-              svc: light.turn_off
+              svc: homeassistant.turn_off
               targets: ${nightstand_light}
       - timing: # single tap: nightstand on
           - ON for at most ${long_press}
@@ -291,7 +297,7 @@ binary_sensor:
         then:
           - script.execute:
               id: ha_light
-              svc: light.turn_on
+              svc: homeassistant.turn_on
               targets: ${nightstand_light}
 
   # D3 is GPIO0, a boot strapping pin with a pull-up already on the board.
