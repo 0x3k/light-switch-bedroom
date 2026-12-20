@@ -1,6 +1,10 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pyvista>=0.44"]
+# ///
 """Render preview images of the assembled panel.
 
-Run after panel.py:  uv run --python 3.12 --with pyvista cad/render.py
+Run after panel.py:  uv run cad/render.py
 Writes docs/img/*.png
 """
 
@@ -13,9 +17,10 @@ PREVIEW = HERE / "out" / "preview"
 IMG = HERE.parent / "docs" / "img"
 
 BODY = "#2b2b2e"
-CAP = "#3a3a3e"
-ACCENT = "#e07a2f"
-GLOW = "#ffb070"
+BLACK = "#1c1c1e"
+WHITE = "#f2f1ee"
+GLOW = "#ffe2bf"
+INVERTED_CAPS = {"C"}   # keep in sync with cad/panel.py
 BOTTOM = "#e8e6e1"
 
 
@@ -34,9 +39,10 @@ def add_body(pl, opacity=1.0, caps=True):
     pl.add_mesh(load("shell"), color=BODY, specular=0.15, smooth_shading=False, opacity=opacity)
     pl.add_mesh(load("diffuser"), color=GLOW, ambient=0.9, diffuse=0.2)
     if caps:
-        pl.add_mesh(load("cap1"), color=CAP, specular=0.1)
-        pl.add_mesh(load("cap2"), color=CAP, specular=0.1)
-        pl.add_mesh(load("cap3"), color=ACCENT, specular=0.1)
+        for key in "ABC":
+            body, legend = (WHITE, BLACK) if key in INVERTED_CAPS else (BLACK, WHITE)
+            pl.add_mesh(load(f"cap{key}_body"), color=body, specular=0.15)
+            pl.add_mesh(load(f"cap{key}_legend"), color=legend, specular=0.1)
 
 
 def front_three_quarter():
@@ -45,6 +51,15 @@ def front_three_quarter():
     pl.camera_position = [(-120, -170, 150), (0, 26, 20), (0, 0, 1)]
     pl.camera.zoom(1.25)
     pl.screenshot(IMG / "panel_front.png")
+
+
+def top_down():
+    """Looking straight at the sloped top, as from the bed."""
+    pl = scene((1400, 900))
+    add_body(pl)
+    pl.camera_position = [(0, -40, 230), (0, 26, 30), (0, 0.96, 0.26)]
+    pl.camera.zoom(1.4)
+    pl.screenshot(IMG / "panel_top.png")
 
 
 def side():
@@ -89,6 +104,7 @@ def shell_underside():
 if __name__ == "__main__":
     IMG.mkdir(parents=True, exist_ok=True)
     front_three_quarter()
+    top_down()
     side()
     internals()
     bottom_part()

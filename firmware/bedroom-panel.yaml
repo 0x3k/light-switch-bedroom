@@ -26,7 +26,8 @@ substitutions:
   # ---- Panel LED wiring ----
   # "false" = common-cathode RGB LED (long leg to GND)
   # "true"  = common-anode RGB LED (long leg to 3V3)
-  led_common_anode: "false"
+  # The owner's LEDs tested as common anode (2026-12-19).
+  led_common_anode: "true"
 
   # ---- Press timing ----
   long_press: 600ms   # hold at least this long for "long"
@@ -72,7 +73,8 @@ globals:
     initial_value: "0"
 
 # ---------------------------------------------------------------- panel LED
-# Two 5 mm RGB LEDs in parallel, each color leg through its own resistor.
+# One 5 mm common-anode RGB LED behind the light bar; each color leg goes
+# through its own resistor (150/47/47 ohm, see docs/wiring.md).
 output:
   - platform: esp8266_pwm
     id: led_r
@@ -99,6 +101,13 @@ light:
     green: led_g
     blue: led_b
     restore_mode: RESTORE_DEFAULT_ON
+    # First boot only: warm white at 60%. After that the last setting is restored.
+    initial_state:
+      state: true
+      brightness: 60%
+      red: 100%
+      green: 45%
+      blue: 12%
     default_transition_length: 300ms
 
 # ------------------------------------------------- room light color presets

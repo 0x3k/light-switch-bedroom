@@ -1,8 +1,10 @@
 # Bedroom light panel
 
-A three-key nightstand panel that controls the bedroom lights through Home Assistant over Wi-Fi. It has a 3D-printed wedge body, MX-style switches, printed keycaps and a front light bar lit by two RGB LEDs.
+A three-key nightstand panel that controls the bedroom lights through Home Assistant over Wi-Fi. It has a 3D-printed wedge body, MX-style switches, printed keycaps and a front light bar lit by an RGB LED.
 
 ![Panel, front three-quarter view](docs/img/panel_front.png)
+
+![Keys from above](docs/img/panel_top.png)
 
 | Key | Single tap | Long press (0.6 s) | Double tap |
 |---|---|---|---|
@@ -20,10 +22,13 @@ The light bar blips when a press is sent. It flashes red if Home Assistant is no
 | `firmware/secrets.example.yaml` | The secrets the firmware expects |
 | `cad/panel.py` | Parametric enclosure model (build123d) |
 | `cad/render.py` | Renders the preview images in `docs/img/` |
-| `cad/out/print/` | Print-ready STLs, already oriented |
+| `cad/bambu3mf.py` | Writes the Bambu Studio 3MF |
+| `cad/keycaps.py` | The keycaps: flat-top 1u MX caps with inlaid icons |
+| `keycaps/icons/` | The three icons (Lucide, ISC license) |
+| `cad/out/print/` | `bedroom-panel.3mf` (all case parts, one plate per print job) and the same parts as STLs, already oriented |
 | `cad/out/panel.step` | The assembly as STEP, for other CAD tools |
 | `docs/wiring.md` | Pin map, LED wiring and assembly steps |
-| `keycaps/README.md` | Keycap generator settings |
+| `keycaps/README.md` | Keycap design, colors and how to change the icons |
 
 ## Parts
 
@@ -31,10 +36,10 @@ The light bar blips when a press is sent. It flashes red if Home Assistant is no
 |---|---|---|
 | 1 | NodeMCU v2 "Amica" board (ESP8266, CP2102) | On hand. The case is sized for it: 48.2 × 25.7 mm, with mounting holes per the official DevKit 1.0 Gerbers |
 | 3 | MX-style switches | Silent linear suits a bedroom. On 5-pin switches, clip off the two small plastic pegs. |
-| 3 | Keycaps, 1u, MX stem | Printed; see `keycaps/README.md` |
-| 2 | 5 mm RGB LEDs, 4 legs, diffused lens | On hand. Check whether they are common cathode or common anode first (see `docs/wiring.md`); it's one firmware setting |
-| 2 | 220 Ω resistors | Red legs |
-| 4 | 100 Ω resistors | Green and blue legs |
+| 3 | Keycaps, 1u, MX stem | Printed (plate 4 of the 3MF); see `keycaps/README.md` |
+| 1 | 5 mm RGB LED, 4 legs, diffused lens | On hand; tested as **common anode** (long leg to 3V3). The firmware is set for that. |
+| 1 | 150 Ω resistor | Red leg (up to 220 Ω is fine; dimmer) |
+| 2 | 47 Ω resistors | Green and blue legs (39–68 Ω is fine) |
 | 4 | M3 heat-set inserts | Hole is 4.2 mm wide, 6 mm deep |
 | 4 | M3 × 8 countersunk screws | Hold the bottom plate on |
 | 4 | M2.5 × 6 self-tapping screws (pan head) | Hold the board on its posts. M2.5 machine screws also work; they cut their own thread in the printed post. |
@@ -47,9 +52,8 @@ The light bar blips when a press is sent. It flashes red if Home Assistant is no
 ## Build steps
 
 1. **Firmware first, on the desk.** See [Firmware](#firmware) below. Before soldering anything, touch D1, D2 or D3 to GND with a jumper and watch the lights respond.
-2. **Check the LEDs** to find out which kind they are (see `docs/wiring.md`), and set `led_common_anode` to match.
-3. **Print** the parts. See [Printing](#printing).
-4. **Assemble and wire** by following `docs/wiring.md`.
+2. **Print** the parts. See [Printing](#printing).
+3. **Assemble and wire** by following `docs/wiring.md`.
 
 ## Firmware
 
@@ -77,20 +81,44 @@ The board joins your IoT network over WPA2, which is fine. An ESP8266 can't join
 
 ## Printing
 
-Bambu Studio, 0.2 mm layers, no supports needed.
+Bambu Studio, 0.2 mm layers, no supports needed. Use the textured PEI plate.
 
-| File | Filament | Orientation and notes |
+**Easiest: open `cad/out/print/bedroom-panel.3mf`.** It has every case part, already oriented, with one plate per print job:
+
+| Plate | Part | Filament slot | Material |
+|---|---|---|---|
+| 1 | Shell (sloped top face down, so it gets the plate's matte texture) | 1 | PETG, black |
+| 2 | Bottom plate | 2 | PETG, white or light: the light box behind the bar is part of this plate, and its light inside spreads the LED's light |
+| 3 | Light-bar diffuser | 3 | TPU, white or natural |
+| 4 | Keycaps, face down | 1 + 2 | Black PETG caps with white icons; key C reversed (white cap, black icon). The icons are sized for a 0.4 mm nozzle. |
+
+- **Filaments and plates:** set filament slots 1–3 to those materials, then print each plate on its own. If the 3MF opens with fewer than 3 filaments, add them and check each object's filament in the object list.
+- **Other printers:** the positions fit 256 mm beds (X1, P1, A1) and the 180 mm A1 mini. On any other printer, press **Arrange**.
+- **Shell and bottom plate:** 4 walls, 15% infill. Estimated times on an X1C: about 1 h for the shell, 30 min for the bottom plate, 2 min for the diffuser, and 11 min for the keycaps plus the color changes.
+- **Diffuser in TPU:** print it from the external spool; the AMS can't feed TPU. It prints face down; the textured plate gives the face the same matte finish as the rest. The face is only 0.6 mm (3 layers), so light passes easily. Keep the slicer's default top/bottom layers so it stays solid.
+
+The same parts as separate STLs:
+
+| File | Material | Notes |
 |---|---|---|
-| `shell.stl` + `diffuser_inplace.stl` | Matte black + translucent/natural white | Drag both in at once and answer **Yes** to "load as a single object with multiple parts". Assign the translucent filament to the diffuser part. Use the textured PEI plate: the sloped top prints face down and gets the matte texture. 4 walls, 15% infill. |
-| `bottom.stl` | White | Prints flat. The light box behind the bar is part of this plate; its white inside spreads the LED light evenly. Optional: black for the first 2.4 mm via a height-range modifier, so the underside matches the body. |
-| `diffuser_insert.stl` | Translucent | Only if you print the shell in one color. Push it into the window from inside and glue it. |
-| Keycaps | Black + white legends, optional accent cap | See `keycaps/README.md` |
+| `shell.stl` | PETG | Already oriented face down |
+| `bottom.stl` | PETG, light color | Prints flat |
+| `diffuser.stl` | TPU | Prints face down |
+| `keycap_<A/B/C>_body.stl` + `keycap_<A/B/C>_legend.stl` | Black + white PETG | Face down, turned 45°. Load body and legend together as one object with two parts. |
+
+### Fitting the diffuser
+
+The diffuser is a thin cup. Its inner end flares 0.6 mm past the window on every side, with 45° slopes.
+- **Easiest, before closing the case:** from inside the shell, push it face-first out through the window until the flare stops against the wall. The face then sits flush with the front.
+- **From outside, case already closed:** push the flared end in firmly. The TPU squeezes through and the flare pops open behind the wall.
+
+Either way it can't slip back out. When the bottom plate goes on, two stops on the light box sit just behind the diffuser's ends, so pressing on the bar can't push it in.
 
 ## Changing the design
 
 ```sh
-uv run --python 3.12 --with build123d cad/panel.py    # regenerate STLs/STEP and print the clearance checks
-uv run --python 3.12 --with pyvista cad/render.py     # regenerate docs/img/*.png
+uv run cad/panel.py    # regenerate the 3MF, STLs and STEP, and print the clearance checks
+uv run cad/render.py   # regenerate docs/img/*.png
 ```
 
 All dimensions are named constants at the top of `cad/panel.py`. Each run reports the gaps between switches, board, USB plug and shell. Every "must be 0" overlap check must stay at 0.

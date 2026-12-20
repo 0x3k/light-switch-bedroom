@@ -1,7 +1,12 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["build123d>=0.15", "svgelements>=1.9", "shapely>=2.0"]
+# ///
 """Bedroom light panel enclosure: a 3-key wedge with a front light bar.
 
-Run:  uv run --python 3.12 --with build123d cad/panel.py
-Out:  cad/out/print/*.stl   parts already oriented for printing
+Run:  uv run cad/panel.py
+Out:  cad/out/print/bedroom-panel.3mf  all parts for Bambu Studio (3 plates, filaments set)
+      cad/out/print/*.stl   parts already oriented for printing
       cad/out/preview/*.stl parts in assembly position (used by render.py)
       cad/out/panel.step    the whole assembly, for other CAD tools
 
@@ -11,6 +16,9 @@ z up from the desk (z=0). All sizes in mm.
 
 from math import cos, radians, sin
 from pathlib import Path
+
+import bambu3mf
+import keycaps
 
 from build123d import (
     Align,
@@ -74,8 +82,22 @@ BAR_Z = 12.0           # height of the bar's center line
 HOOD_IN_DEPTH = 7.0    # light box behind the bar
 HOOD_WALL = 1.6
 LED_HOLE_R = 2.55      # 5 mm LED
-LED_DX = 15.0          # LEDs at x = +/- LED_DX
+LED_XS = (0.0,)        # one LED, centered behind the bar
 LED_BELOW_FLANGE = 7.6 # how far a 5 mm LED reaches below its flange
+
+# Keycaps (cad/keycaps.py): icon per key, and which caps are inverted
+# (white cap, black icon) instead of black cap, white icon.
+KEYS = [("A", "lamp-ceiling"), ("B", "lamp"), ("C", "palette")]
+INVERTED_CAPS = {"C"}
+
+# Light-bar diffuser: a separate TPU part that snaps into the window from outside.
+# A hollow cup: a thin front face, thin side walls, and a flare at the inner end
+# that sits just past the window so the part can't slip back out.
+DIFF_FACE = 0.6        # front face, thin so light passes easily (3 layers at 0.2 mm)
+DIFF_SIDE = 0.8        # cup side walls (2 perimeters)
+DIFF_FIT = 0.05        # per side, cup vs window: snug, TPU squeezes
+DIFF_BARB = 0.6        # how far the flare sticks out past the window, per side
+DIFF_BARB_FLAT = 0.4   # flat band at the widest point of the flare
 
 # NodeMCU v2 "Amica" board (NodeMCU DevKit 1.0 layout).
 # Owner's clone, measured 2026-12-19: PCB 48.17 x 25.64 mm, 49.34 mm with the USB connector.
@@ -252,14 +274,27 @@ def bar_slot(y0: float, depth: float, grow: float = 0.0):
 
 
 # ----------------------------------------------------------------- diffuser
-def make_diffuser_inplace():
-    """Fills the window exactly: load it as a second part of the shell (AMS)."""
-    return bar_slot(0.0, WALL)
+def _bar_section(y: float, grow: float):
+    plane = Plane(origin=(0, y, BAR_Z), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
+    return plane * SlotOverall(BAR_L + 2 * grow, BAR_H + 2 * grow)
 
 
-def make_diffuser_insert():
-    """Loose insert for printing separately: push in from inside, dab of glue."""
-    return bar_slot(0.0, WALL, grow=-0.3)
+def make_diffuser():
+    """TPU snap-in diffuser in assembly position (front face flush at y=0).
+
+    Both slopes of the flare are 45 degrees: it prints face down with no
+    supports, and it squeezes through the window when pushed in from outside.
+    """
+    ramp = DIFF_BARB + DIFF_FIT
+    ys = [0.0, WALL, WALL + ramp, WALL + ramp + DIFF_BARB_FLAT, WALL + 2 * ramp + DIFF_BARB_FLAT]
+    grows = [-DIFF_FIT, -DIFF_FIT, DIFF_BARB, DIFF_BARB, -DIFF_FIT]
+    outer = None
+    for (y0, g0), (y1, g1) in zip(zip(ys, grows), zip(ys[1:], grows[1:])):
+        seg = loft([_bar_section(y0, g0), _bar_section(y1, g1)], ruled=True)
+        outer = seg if outer is None else outer + seg
+    inset = DIFF_FIT + DIFF_SIDE
+    cavity = extrude(_bar_section(DIFF_FACE, -inset), ys[-1])
+    return outer - cavity
 
 
 # ------------------------------------------------------------- bottom plate
@@ -282,8 +317,16 @@ def make_bottom():
     )
     hood = hood_outer - hood_inner
     led_y = HOOD_Y0 + HOOD_IN_DEPTH / 2
-    for x in (-LED_DX, LED_DX):
+    for x in LED_XS:
         hood = hood - Pos(x, led_y, HOOD_IN_TOP - 1) * Cylinder(LED_HOLE_R, HOOD_WALL + 2, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    # Stops on the hood's end walls, just behind the diffuser's rounded ends,
+    # so pressing on the bar from outside can't push the diffuser in.
+    diff_back = WALL + 2 * (DIFF_BARB + DIFF_FIT) + DIFF_BARB_FLAT
+    for sx in (-1, 1):
+        stop = Pos(sx * (HOOD_L / 2 - HOOD_WALL), diff_back + 0.2, BASE_T) * Box(
+            2.2, 1.2, BAR_Z + BAR_H / 2 + 1.0 - BASE_T, align=(Align.MAX if sx > 0 else Align.MIN, Align.MIN, Align.MIN)
+        )
+        hood = hood + stop
     plate = plate + hood
 
     # Four posts under the board's mounting holes; M2.5 self-tapping screws
@@ -322,6 +365,18 @@ def board_envelope():
     return pcb + parts + pins
 
 
+def led_envelope():
+    """5 mm LEDs hanging from the hood roof (body and flange)."""
+    led_y = HOOD_Y0 + HOOD_IN_DEPTH / 2
+    out = None
+    for x in LED_XS:
+        led = Pos(x, led_y, HOOD_TOP - LED_BELOW_FLANGE) * Cylinder(
+            2.5, LED_BELOW_FLANGE, align=(Align.CENTER, Align.CENTER, Align.MIN)
+        )
+        out = led if out is None else out + led
+    return out
+
+
 def plug_envelope():
     x0 = BOARD_X0 + BOARD_L + USB_OVERHANG
     return Pos(x0, CABLE_Y, CABLE_Z) * Box(PLUG_LEN, 11.0, 8.0, align=(Align.MIN, Align.CENTER, Align.CENTER))
@@ -339,16 +394,16 @@ def switch_envelopes():
     return out
 
 
-def keycaps():
-    """Stand-in keycaps for the preview renders only."""
-    caps = []
-    rest = 6.6 + 0.6 - WELL_DEPTH   # cap skirt height above the top face
-    for i in range(N_KEYS):
-        x = (i - (N_KEYS - 1) / 2) * PITCH
-        bottom = top_plane(rest) * Pos(x, 0) * RectangleRounded(18.0, 18.0, 1.5)
-        top = top_plane(rest + 8.5) * Pos(x, 0) * RectangleRounded(13.0, 13.0, 2.0)
-        caps.append(loft([bottom, top]))
-    return caps
+def keycap_parts():
+    """{key: (body, legend)} in cap coordinates (see keycaps.make_keycap)."""
+    return {key: keycaps.make_keycap(icon) for key, icon in KEYS}
+
+
+def place_keycap(shape, index: int, pressed: bool = False):
+    """Put a cap on switch `index` (0 = A), resting or fully pressed."""
+    x = (index - (N_KEYS - 1) / 2) * PITCH
+    lift = -WELL_DEPTH + keycaps.SKIRT_ABOVE_PLATE - (keycaps.TRAVEL if pressed else 0.0)
+    return top_plane(lift) * Pos(x, 0) * shape
 
 
 # ------------------------------------------------------------------- checks
@@ -366,9 +421,8 @@ def main():
 
     shell = make_shell()
     bottom = make_bottom()
-    diff_in = make_diffuser_inplace()
-    diff_ins = make_diffuser_insert()
-    caps = keycaps()
+    diffuser = make_diffuser()
+    caps = keycap_parts()
     switches = switch_envelopes()
     board = board_envelope()
 
@@ -390,28 +444,88 @@ def main():
     print(f"Bottom plate overlapping shell: {(bottom & shell).volume:.3f} mm3 (must be 0)")
     print(f"Plug overlapping bottom plate: {(plug_envelope() & bottom).volume:.3f} mm3 (must be 0)")
     print(f"Hood top z {HOOD_TOP:.1f}; top skin above the hood: {shell_inner_z(HOOD_Y1):.1f}")
+    for i, (key, (body, legend)) in enumerate(caps.items()):
+        rest = place_keycap(body + legend, i)
+        down = place_keycap(body + legend, i, pressed=True)
+        print(
+            f"Keycap {key}: overlap with shell at rest {(rest & shell).volume:.3f} / pressed {(down & shell).volume:.3f} mm3 "
+            f"(must be 0); gap to the well when pressed {down.distance_to(shell):.2f} mm"
+        )
+    for key, icon in KEYS:
+        line, gap, margin = keycaps.icon_feature_sizes(icon)
+        print(
+            f"Keycap {key} icon '{icon}': narrowest line {line:.2f} mm, narrowest gap {gap:.2f} mm, "
+            f"margin {margin:.2f} mm (min {keycaps.MIN_LINE} / {keycaps.MIN_GAP} / {keycaps.MIN_MARGIN})"
+        )
+        assert line >= keycaps.MIN_LINE and gap >= keycaps.MIN_GAP and margin >= keycaps.MIN_MARGIN, \
+            f"icon '{icon}' is too fine to print cleanly with a 0.4 mm nozzle"
+    print(f"Diffuser overlapping shell: {(diffuser & shell).volume:.3f} mm3 (must be 0)")
+    print(f"Diffuser overlapping bottom plate parts: {(diffuser & bottom).volume:.3f} mm3 (must be 0)")
+    print(f"Gap diffuser -> stops behind it: {diffuser.distance_to(bottom):.2f} mm")
+    print(f"Clearance diffuser -> LED: {diffuser.distance_to(led_envelope()):.2f} mm")
+    dbb = diffuser.bounding_box().size
+    print(f"Diffuser: {dbb.X:.1f} x {dbb.Z:.1f} mm, {dbb.Y:.1f} mm deep, face {DIFF_FACE} mm")
 
     loc = shell_print_location(shell)
     shell_p = loc * shell
     bed = sum(f.area for f in shell_p.faces() if f.center().Z < 0.01 and f.normal_at().Z < -0.99)
     print(f"Shell print orientation: {shell_p.bounding_box().size.Z:.1f} mm tall, {bed:.0f} mm2 on the bed")
     export_stl(shell_p, OUT / "print" / "shell.stl")
-    export_stl(loc * diff_in, OUT / "print" / "diffuser_inplace.stl")
-    export_stl(Rot(X=90) * diff_ins, OUT / "print" / "diffuser_insert.stl")
+    diffuser_p = Rot(X=90) * diffuser   # face down on the bed
+    export_stl(diffuser_p, OUT / "print" / "diffuser.stl")
+    cap_loc = keycaps.print_location()
+    caps_p = {key: (cap_loc * body, cap_loc * legend) for key, (body, legend) in caps.items()}
+    for key, (body, legend) in caps_p.items():
+        export_stl(body, OUT / "print" / f"keycap_{key}_body.stl")
+        export_stl(legend, OUT / "print" / f"keycap_{key}_legend.stl")
     export_stl(bottom, OUT / "print" / "bottom.stl")
+
+    # One Bambu Studio file with everything, one plate per print job.
+    # Filaments: 1 = black PETG (shell, cap bodies), 2 = white PETG (bottom
+    # plate, icons), 3 = TPU (diffuser). Inverted caps swap 1 and 2.
+    # The file carries no printer settings, so Bambu Studio lays plates out for
+    # whichever printer is selected, in a 2-column grid 1.2 bed widths apart.
+    # These positions sit fully inside their plates on both 256 mm beds
+    # (X1, P1, A1) and the 180 mm A1 mini; the bottom plate is turned 90 degrees
+    # to fit both.
+    bottom_p = Rot(Z=90) * bottom
+    jobs = [
+        # name, parts, plate, (x, y) center
+        ("Panel shell", [bambu3mf.Part("shell", shell_p, 1)], 1, (128.0, 128.0)),
+        ("Bottom plate", [bambu3mf.Part("bottom plate", bottom_p, 2)], 2, (351.6, 128.0)),
+        ("Light-bar diffuser (TPU)", [bambu3mf.Part("diffuser", diffuser_p, 3)], 3, (128.0, -179.2)),
+    ]
+    for i, (key, (body, legend)) in enumerate(caps_p.items()):
+        body_f, legend_f = (2, 1) if key in INVERTED_CAPS else (1, 2)
+        parts = [bambu3mf.Part("cap", body, body_f), bambu3mf.Part("icon", legend, legend_f)]
+        jobs.append((f"Keycap {key}", parts, 4, (351.6, -163.6 + 30.0 * i)))
+    for bed in (180.0, 256.0):
+        for name, parts, plate, (x, y) in jobs:
+            size = Compound(children=[p.shape for p in parts]).bounding_box().size
+            col, row = (plate - 1) % 2, (plate - 1) // 2
+            x0, y0 = col * 1.2 * bed, -row * 1.2 * bed
+            inside = x0 <= x - size.X / 2 and x + size.X / 2 <= x0 + bed and y0 <= y - size.Y / 2 and y + size.Y / 2 <= y0 + bed
+            assert inside, f"{name} does not fit plate {plate} on a {bed:.0f} mm bed"
+    report = bambu3mf.write(
+        OUT / "print" / "bedroom-panel.3mf",
+        [bambu3mf.PrintObject(name, parts, plate=plate, position=pos) for name, parts, plate, pos in jobs],
+    )
+    for obj_name, part_name, n_tris, n_open in report:
+        print(f"3MF {obj_name} / {part_name}: {n_tris} triangles, {n_open} open edges (must be 0)")
 
     for name, shape in {
         "shell": shell,
         "bottom": bottom,
-        "diffuser": diff_in,
+        "diffuser": diffuser,
         "board": board,
-        **{f"cap{i + 1}": c for i, c in enumerate(caps)},
+        **{f"cap{key}_body": place_keycap(b, i) for i, (key, (b, _)) in enumerate(caps.items())},
+        **{f"cap{key}_legend": place_keycap(lg, i) for i, (key, (_, lg)) in enumerate(caps.items())},
         **{f"switch{i + 1}": s for i, s in enumerate(switches)},
     }.items():
         export_stl(shape, OUT / "preview" / f"{name}.stl")
 
-    shell.label, bottom.label, diff_in.label = "shell", "bottom", "diffuser"
-    export_step(Compound(children=[shell, bottom, diff_in]), OUT / "panel.step")
+    shell.label, bottom.label, diffuser.label = "shell", "bottom", "diffuser"
+    export_step(Compound(children=[shell, bottom, diffuser]), OUT / "panel.step")
     print("Wrote", OUT)
 
 
