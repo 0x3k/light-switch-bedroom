@@ -12,7 +12,9 @@ A three-key nightstand panel that controls the bedroom lights through Home Assis
 | **B** | Nightstand light on | Nightstand light off | Panel light bar on/off |
 | **C** | Room lights: next color preset | Room lights: default color | Panel light bar: next color |
 
-The light bar blips when a press is sent. It flashes red if Home Assistant is not connected, so you know the press did nothing.
+The light bar blips when Home Assistant has done what a press asked. If it didn't, the bar blinks to say why; see [Status light](#status-light).
+
+**Bedtime:** 10 minutes after you turn the room lights or the whole house off with key A, the light bar turns itself off too. Turning the nightstand off with key B does the same, if the room lights were already turned off from the panel. Turning any lights on from the panel (key A or B single tap, or a key C color) turns the light bar back on. Lights switched from elsewhere, such as the Home Assistant app, don't affect it. The delay is `led_off_after` in `firmware/bedroom-panel.yaml`.
 
 ## What's here
 

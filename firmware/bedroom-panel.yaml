@@ -5,6 +5,9 @@
 #   Key B  single: nightstand on     long: nightstand off     double: panel LED on/off
 #   Key C  single: next color preset long: default color      double: next panel LED color
 #
+# Bedtime: turning lights off from the panel turns the panel light off after
+# led_off_after (10 min); turning lights on from the panel turns it back on.
+#
 # The light bar doubles as a status light (README, "Status light"): one color
 # language for startup, lost connections and key presses. Orange = no Wi-Fi,
 # blue = no Home Assistant, purple = Home Assistant connected (startup),
@@ -34,6 +37,11 @@ substitutions:
   # ---- Press timing ----
   long_press: 600ms   # hold at least this long for "long"
   double_gap: 300ms   # max pause between the two taps of a double tap
+
+  # ---- Bedtime ----
+  # After key A turns the room or the whole house off (or key B the nightstand,
+  # once the room lights are off), the panel light goes off after this long.
+  led_off_after: 10min
 
   # ---- Status light ----
   # Colors {red, green, blue} 0..1, in this order: 0 orange = no Wi-Fi,
@@ -103,6 +111,11 @@ globals:
   - id: led_mode
     type: int
     initial_value: "1"
+  # Whether the panel last turned the room lights on (true) or off (false).
+  # Key B's nightstand-off starts the bedtime timer only when they are off.
+  - id: room_lit
+    type: bool
+    initial_value: "true"
   # The current problem: 0 = none, 1 = no Wi-Fi, 2 = no Home Assistant.
   - id: problem_now
     type: int
@@ -428,6 +441,41 @@ script:
           call.set_save(false);
           call.perform();
 
+  # Bedtime. Lights going off from the panel start the timer; lights going on
+  # cancel it and turn the panel light back on. During a status display these
+  # set what comes back afterwards (and the night or normal brightness).
+  - id: lights_went_off
+    then:
+      - lambda: 'ESP_LOGI("bedtime", "Lights off: panel light off in ${led_off_after}");'
+      - script.execute: led_sleep_timer
+
+  - id: lights_went_on
+    then:
+      - script.stop: led_sleep_timer
+      - lambda: |-
+          if (id(led_mode) != 0) {
+            id(led_user_on) = true;
+          } else if (!id(panel_led).remote_values.is_on()) {
+            ESP_LOGI("bedtime", "Lights on: panel light on");
+            auto call = id(panel_led).turn_on();
+            call.set_transition_length(1000);
+            call.perform();
+          }
+
+  - id: led_sleep_timer
+    mode: restart
+    then:
+      - delay: ${led_off_after}
+      - lambda: |-
+          ESP_LOGI("bedtime", "Panel light off");
+          if (id(led_mode) != 0) {
+            id(led_user_on) = false;
+          } else if (id(panel_led).remote_values.is_on()) {
+            auto call = id(panel_led).turn_off();
+            call.set_transition_length(3000);
+            call.perform();
+          }
+
   # Startup: a rainbow, then one solid color for each step of getting online,
   # then the panel light as it was.
   - id: boot_show
@@ -536,6 +584,8 @@ binary_sensor:
               id: ha_light
               svc: homeassistant.turn_off
               targets: "${room_lights}, ${nightstand_light}"
+          - globals.set: {id: room_lit, value: "false"}
+          - script.execute: lights_went_off
       - timing: # long press: room lights off (fires while held)
           - ON for at least ${long_press}
         then:
@@ -543,6 +593,8 @@ binary_sensor:
               id: ha_light
               svc: homeassistant.turn_off
               targets: ${room_lights}
+          - globals.set: {id: room_lit, value: "false"}
+          - script.execute: lights_went_off
       - timing: # single tap: room lights on
           - ON for at most ${long_press}
           - OFF for at least ${double_gap}
@@ -551,6 +603,8 @@ binary_sensor:
               id: ha_light
               svc: homeassistant.turn_on
               targets: ${room_lights}
+          - globals.set: {id: room_lit, value: "true"}
+          - script.execute: lights_went_on
 
   - platform: gpio
     id: key_b
@@ -585,6 +639,12 @@ binary_sensor:
               id: ha_light
               svc: homeassistant.turn_off
               targets: ${nightstand_light}
+          # Bedtime only once the room lights are off too.
+          - if:
+              condition:
+                lambda: "return !id(room_lit);"
+              then:
+                - script.execute: lights_went_off
       - timing: # single tap: nightstand on
           - ON for at most ${long_press}
           - OFF for at least ${double_gap}
@@ -593,6 +653,7 @@ binary_sensor:
               id: ha_light
               svc: homeassistant.turn_on
               targets: ${nightstand_light}
+          - script.execute: lights_went_on
 
   # D3 is GPIO0, a boot strapping pin with a pull-up already on the board.
   # Do not hold key C while plugging the panel in, or it boots into flash mode.
@@ -621,6 +682,8 @@ binary_sensor:
           - select.set:
               id: room_color
               option: "default"
+          - globals.set: {id: room_lit, value: "true"}
+          - script.execute: lights_went_on
       - timing: # single tap: next room color preset
           - ON for at most ${long_press}
           - OFF for at least ${double_gap}
@@ -628,6 +691,8 @@ binary_sensor:
           - select.next:
               id: room_color
               cycle: true
+          - globals.set: {id: room_lit, value: "true"}
+          - script.execute: lights_went_on
 
   - platform: status
     name: "Status"
