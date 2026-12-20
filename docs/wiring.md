@@ -71,7 +71,7 @@ To get a neutral white, adjust the colors in Home Assistant or the `COLORS` tabl
 5. **LED.** Push the LED down into the hole in the middle of the light box roof on the bottom plate. Bend its legs flat toward the back, right above the roof; there are about 6 mm of space under the top. Solder the resistors in line and cover each joint with heat-shrink.
 6. **Board.** Solder the wires to the header pins: either the short stubs on top of the board or the long pins underneath. Underneath, solder each wire at the base of its pin, against the black plastic, with the wire leaving sideways, and cover the joint with heat-shrink. There are only 9.5 mm under the board, so plug-on connectors (Dupont, JST) won't fit, and a wire leaving the pin tip pointing down would hit the bottom plate. Leave the switch wires about 10 cm long so the case opens like a book. Then set the board, pins down, on the four posts of the bottom plate, with its USB port facing the right-hand cable slot. Screw it down through its corner holes with 4 M2.5 × 6 screws.
 7. **Cable.** Plug the micro-USB cable into the board. Lay the cable into the slot in the right side wall, then cinch a small zip tie around it just inside the wall. The tie can't pass through the slot, so pulling the cable doesn't strain the plug.
-8. **Close.** Fit the bottom plate; its tongue fills the slot under the cable. Screw in the 4 M3 × 8 countersunk screws and stick on the bumpers.
+8. **Close.** Fit the bottom plate; its tongue fills the slot under the cable. Screw in the 4 M3 × 8 countersunk screws. Stick on bumpers if you want them.
 
 Optional: stick a few adhesive wheel-balancing weights on the free right-hand part of the bottom plate (under the USB plug) so the panel doesn't slide when you press it.
 

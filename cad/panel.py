@@ -72,8 +72,6 @@ FIT = 0.25             # clearance between the bottom plate and the shell
 COL_R = 3.5            # screw columns in the corners
 INSERT_R = 2.1         # M3 heat-set insert hole (4.2 mm)
 INSERT_DEPTH = 6.0
-FOOT_R = 5.25          # 10 mm self-adhesive bumpers
-FOOT_DEPTH = 0.6
 
 # Front light bar
 BAR_L = 56.0
@@ -301,14 +299,11 @@ def make_diffuser():
 def make_bottom():
     plate = footprint(WALL + FIT, 0, BASE_T)
 
-    # Countersunk M3 screws into the column inserts, and bumper recesses.
+    # Countersunk M3 screws into the column inserts.
     for x in (-COL_X, COL_X):
         for y in COL_Y:
             plate = plate - Pos(x, y, -0.01) * Cylinder(1.7, BASE_T + 1, align=(Align.CENTER, Align.CENTER, Align.MIN))
             plate = plate - Pos(x, y, -0.01) * Cone(3.3, 1.7, 1.6, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    for x in (-W / 2 + 18, W / 2 - 18):
-        for y in (13.0, D - 13.0):
-            plate = plate - Pos(x, y, -0.01) * Cylinder(FOOT_R, FOOT_DEPTH + 0.01, align=(Align.CENTER, Align.CENTER, Align.MIN))
 
     # Light hood behind the bar: back wall, end walls and a roof holding two LEDs.
     hood_outer = Pos(0, HOOD_Y0, BASE_T) * Box(HOOD_L, HOOD_Y1 - HOOD_Y0, HOOD_TOP - BASE_T, align=(Align.CENTER, Align.MIN, Align.MIN))

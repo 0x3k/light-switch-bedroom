@@ -45,7 +45,7 @@ The light bar blips when Home Assistant has done what a press asked. If it didn'
 | 4 | M3 heat-set inserts | Hole is 4.2 mm wide, 6 mm deep |
 | 4 | M3 × 8 countersunk screws | Hold the bottom plate on |
 | 4 | M2.5 × 6 self-tapping screws (pan head) | Hold the board on its posts. M2.5 machine screws also work; they cut their own thread in the printed post. |
-| 4 | 10 mm self-adhesive bumpers | |
+| 4 | Self-adhesive bumpers | Optional. The bottom is flat, so any size works. |
 | 1 | Micro-USB cable | Straight plug up to 30 mm long, including the molded part; cable up to 4.5 mm thick |
 | 1 | USB charger, 5 V ≥ 0.5 A | |
 | 1 | Small zip tie | Strain relief inside the case |
