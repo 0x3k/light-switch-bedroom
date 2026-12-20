@@ -26,7 +26,7 @@ The light bar blips when Home Assistant has done what a press asked. If it didn'
 | `cad/render.py` | Renders the preview images in `docs/img/` |
 | `cad/bambu3mf.py` | Writes the Bambu Studio 3MF |
 | `cad/keycaps.py` | The keycaps: flat-top 1u MX caps with inlaid icons |
-| `keycaps/icons/` | The three icons (Lucide, ISC license) |
+| `keycaps/icons/` | The three icons: sun, glowing orb and rainbow |
 | `cad/out/print/` | `bedroom-panel.3mf` (all case parts, one plate per print job) and the same parts as STLs, already oriented |
 | `cad/out/panel.step` | The assembly as STEP, for other CAD tools |
 | `docs/wiring.md` | Pin map, LED wiring and assembly steps |
@@ -38,7 +38,7 @@ The light bar blips when Home Assistant has done what a press asked. If it didn'
 |---|---|---|
 | 1 | NodeMCU v2 "Amica" board (ESP8266, CP2102) | On hand. The case is sized for it: 48.2 × 25.7 mm, with mounting holes per the official DevKit 1.0 Gerbers |
 | 3 | MX-style switches | Silent linear suits a bedroom. On 5-pin switches, clip off the two small plastic pegs. |
-| 3 | Keycaps, 1u, MX stem | Printed (plate 4 of the 3MF); see `keycaps/README.md` |
+| 3 | Keycaps, 1u, MX stem | Printed (plates 4–6 of the 3MF); see `keycaps/README.md` |
 | 1 | 5 mm RGB LED, 4 legs, diffused lens | On hand; tested as **common anode** (long leg to 3V3). The firmware is set for that. |
 | 1 | 150 Ω resistor | Red leg (up to 220 Ω is fine; dimmer) |
 | 2 | 47 Ω resistors | Green and blue legs (39–68 Ω is fine) |
@@ -128,11 +128,13 @@ Bambu Studio, 0.2 mm layers, no supports needed. Use the textured PEI plate.
 | 1 | Shell (sloped top face down, so it gets the plate's matte texture) | 1 | PETG, black |
 | 2 | Bottom plate | 2 | PETG, white or light: the light box behind the bar is part of this plate, and its light inside spreads the LED's light |
 | 3 | Light-bar diffuser | 3 | TPU, white or natural |
-| 4 | Keycaps, face down | 1 + 2 | Black PETG caps with white icons; key C reversed (white cap, black icon). The icons are sized for a 0.4 mm nozzle. |
+| 4 | Keycap A, face down | 2 + 6 | PETG: white cap, orange sun |
+| 5 | Keycap B, face down | 1 + 4 | PETG: black cap, yellow orb |
+| 6 | Keycap C, face down | 5 + 6 + 4 + 2 | PETG: purple cap; rainbow in orange, yellow and white. The icons are sized for a 0.4 mm nozzle; see `keycaps/README.md`. |
 
-- **Filaments and plates:** set filament slots 1–3 to those materials, then print each plate on its own. If the 3MF opens with fewer than 3 filaments, add them and check each object's filament in the object list.
+- **Filaments and plates:** set filament slots 1–6 to those materials (4 is yellow, 5 purple and 6 orange PETG), then print each plate on its own. No plate uses more than 4 filaments, so one AMS is enough. If the 3MF opens with fewer than 6 filaments, add them and check each part's filament in the object list.
 - **Other printers:** the positions fit 256 mm beds (X1, P1, A1) and the 180 mm A1 mini. On any other printer, press **Arrange**.
-- **Shell and bottom plate:** 4 walls, 15% infill. Estimated times on an X1C: about 1 h for the shell, 30 min for the bottom plate, 2 min for the diffuser, and 11 min for the keycaps plus the color changes.
+- **Shell and bottom plate:** 4 walls, 15% infill. Estimated times on an X1C: about 1 h for the shell, 30 min for the bottom plate and 2 min for the diffuser.
 - **Diffuser in TPU:** print it from the external spool; the AMS can't feed TPU. It prints face down; the textured plate gives the face the same matte finish as the rest. The face is only 0.6 mm (3 layers), so light passes easily. Keep the slicer's default top/bottom layers so it stays solid.
 
 The same parts as separate STLs:
@@ -142,7 +144,7 @@ The same parts as separate STLs:
 | `shell.stl` | PETG | Already oriented face down |
 | `bottom.stl` | PETG, light color | Prints flat |
 | `diffuser.stl` | TPU | Prints face down |
-| `keycap_<A/B/C>_body.stl` + `keycap_<A/B/C>_legend.stl` | Black + white PETG | Face down, turned 45°. Load body and legend together as one object with two parts. |
+| `keycap_<A/B/C>_body.stl` + the icon parts: `keycap_A_sun.stl`, `keycap_B_orb.stl`, `keycap_C_band-<outer/middle/inner>.stl` | PETG; colors in `keycaps/README.md` | Face down, turned 45°. Load each cap's files together as one object, one part per file. |
 
 ### Fitting the diffuser
 

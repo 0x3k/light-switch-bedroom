@@ -5,7 +5,7 @@
 """Bedroom light panel enclosure: a 3-key wedge with a front light bar.
 
 Run:  uv run cad/panel.py
-Out:  cad/out/print/bedroom-panel.3mf  all parts for Bambu Studio (3 plates, filaments set)
+Out:  cad/out/print/bedroom-panel.3mf  all parts for Bambu Studio (6 plates, filaments set)
       cad/out/print/*.stl   parts already oriented for printing
       cad/out/preview/*.stl parts in assembly position (used by render.py)
       cad/out/panel.step    the whole assembly, for other CAD tools
@@ -14,6 +14,7 @@ Assembly frame: x to the right, y from the front face (y=0) to the back,
 z up from the desk (z=0). All sizes in mm.
 """
 
+import json
 from math import cos, radians, sin
 from pathlib import Path
 
@@ -83,10 +84,25 @@ LED_HOLE_R = 2.55      # 5 mm LED
 LED_XS = (0.0,)        # one LED, centered behind the bar
 LED_BELOW_FLANGE = 7.6 # how far a 5 mm LED reaches below its flange
 
-# Keycaps (cad/keycaps.py): icon per key, and which caps are inverted
-# (white cap, black icon) instead of black cap, white icon.
-KEYS = [("A", "lamp-ceiling"), ("B", "lamp"), ("C", "palette")]
-INVERTED_CAPS = {"C"}
+# Filaments: the slot each one has in the 3MF, and its color in the pictures.
+FILAMENTS = {
+    "black": (1, "#1c1c1e"),    # PETG: shell, cap B
+    "white": (2, "#f2f1ee"),    # PETG: bottom plate, cap A, rainbow's inner band
+    "tpu": (3, "#ffe2bf"),      # TPU: diffuser
+    "yellow": (4, "#f3c623"),   # PETG: orb, rainbow's middle band
+    "purple": (5, "#6b46c1"),   # PETG: cap C
+    "orange": (6, "#ff7a1a"),   # PETG: sun, rainbow's outer band
+}
+
+# Keycaps (cad/keycaps.py): per key, the icon (keycaps/icons/<icon>.svg), the
+# cap's filament, and each icon part's filament (parts are the SVG's classes).
+# Light icons on the dark cap, dark on the light ones; each icon part also
+# contrasts with the cap. No cap uses more than 4 filaments, so one AMS will do.
+KEYS = [
+    ("A", "sun", "white", {"sun": "orange"}),
+    ("B", "orb", "black", {"orb": "yellow"}),
+    ("C", "rainbow", "purple", {"band-outer": "orange", "band-middle": "yellow", "band-inner": "white"}),
+]
 
 # Light-bar diffuser: a separate TPU part that snaps into the window from outside.
 # A hollow cup: a thin front face, thin side walls, and a flare at the inner end
@@ -390,8 +406,19 @@ def switch_envelopes():
 
 
 def keycap_parts():
-    """{key: (body, legend)} in cap coordinates (see keycaps.make_keycap)."""
-    return {key: keycaps.make_keycap(icon) for key, icon in KEYS}
+    """{key: (body, {icon part: solid})} in cap coordinates (see keycaps.make_keycap)."""
+    caps = {}
+    for key, icon, _, colors in KEYS:
+        body, legends = keycaps.make_keycap(icon)
+        assert set(legends) == set(colors), f"key {key}: icon parts {sorted(legends)}, colors given for {sorted(colors)}"
+        caps[key] = (body, legends)
+    return caps
+
+
+def whole_cap(body, legends):
+    for legend in legends.values():
+        body = body + legend
+    return body
 
 
 def place_keycap(shape, index: int, pressed: bool = False):
@@ -439,14 +466,14 @@ def main():
     print(f"Bottom plate overlapping shell: {(bottom & shell).volume:.3f} mm3 (must be 0)")
     print(f"Plug overlapping bottom plate: {(plug_envelope() & bottom).volume:.3f} mm3 (must be 0)")
     print(f"Hood top z {HOOD_TOP:.1f}; top skin above the hood: {shell_inner_z(HOOD_Y1):.1f}")
-    for i, (key, (body, legend)) in enumerate(caps.items()):
-        rest = place_keycap(body + legend, i)
-        down = place_keycap(body + legend, i, pressed=True)
+    for i, (key, (body, legends)) in enumerate(caps.items()):
+        rest = place_keycap(whole_cap(body, legends), i)
+        down = place_keycap(whole_cap(body, legends), i, pressed=True)
         print(
             f"Keycap {key}: overlap with shell at rest {(rest & shell).volume:.3f} / pressed {(down & shell).volume:.3f} mm3 "
             f"(must be 0); gap to the well when pressed {down.distance_to(shell):.2f} mm"
         )
-    for key, icon in KEYS:
+    for key, icon, _, _ in KEYS:
         line, gap, margin = keycaps.icon_feature_sizes(icon)
         print(
             f"Keycap {key} icon '{icon}': narrowest line {line:.2f} mm, narrowest gap {gap:.2f} mm, "
@@ -469,15 +496,16 @@ def main():
     diffuser_p = Rot(X=90) * diffuser   # face down on the bed
     export_stl(diffuser_p, OUT / "print" / "diffuser.stl")
     cap_loc = keycaps.print_location()
-    caps_p = {key: (cap_loc * body, cap_loc * legend) for key, (body, legend) in caps.items()}
-    for key, (body, legend) in caps_p.items():
+    caps_p = {key: (cap_loc * body, {part: cap_loc * lg for part, lg in legends.items()}) for key, (body, legends) in caps.items()}
+    for key, (body, legends) in caps_p.items():
         export_stl(body, OUT / "print" / f"keycap_{key}_body.stl")
-        export_stl(legend, OUT / "print" / f"keycap_{key}_legend.stl")
+        for part, legend in legends.items():
+            export_stl(legend, OUT / "print" / f"keycap_{key}_{part}.stl")
     export_stl(bottom, OUT / "print" / "bottom.stl")
 
-    # One Bambu Studio file with everything, one plate per print job.
-    # Filaments: 1 = black PETG (shell, cap bodies), 2 = white PETG (bottom
-    # plate, icons), 3 = TPU (diffuser). Inverted caps swap 1 and 2.
+    # One Bambu Studio file with everything, one plate per print job; filament
+    # slots as in FILAMENTS. Each keycap has its own plate: on a shared plate
+    # every layer of the caps would need color changes.
     # The file carries no printer settings, so Bambu Studio lays plates out for
     # whichever printer is selected, in a 2-column grid 1.2 bed widths apart.
     # These positions sit fully inside their plates on both 256 mm beds
@@ -490,10 +518,12 @@ def main():
         ("Bottom plate", [bambu3mf.Part("bottom plate", bottom_p, 2)], 2, (351.6, 128.0)),
         ("Light-bar diffuser (TPU)", [bambu3mf.Part("diffuser", diffuser_p, 3)], 3, (128.0, -179.2)),
     ]
-    for i, (key, (body, legend)) in enumerate(caps_p.items()):
-        body_f, legend_f = (2, 1) if key in INVERTED_CAPS else (1, 2)
-        parts = [bambu3mf.Part("cap", body, body_f), bambu3mf.Part("icon", legend, legend_f)]
-        jobs.append((f"Keycap {key}", parts, 4, (351.6, -163.6 + 30.0 * i)))
+    cap_spots = [(4, (351.6, -163.6)), (5, (128.0, -395.2)), (6, (351.6, -395.2))]
+    for (key, icon, cap_color, colors), (plate, pos) in zip(KEYS, cap_spots):
+        body, legends = caps_p[key]
+        parts = [bambu3mf.Part(f"cap ({cap_color})", body, FILAMENTS[cap_color][0])]
+        parts += [bambu3mf.Part(f"{part} ({colors[part]})", lg, FILAMENTS[colors[part]][0]) for part, lg in legends.items()]
+        jobs.append((f"Keycap {key} ({icon})", parts, plate, pos))
     for bed in (180.0, 256.0):
         for name, parts, plate, (x, y) in jobs:
             size = Compound(children=[p.shape for p in parts]).bounding_box().size
@@ -514,10 +544,16 @@ def main():
         "diffuser": diffuser,
         "board": board,
         **{f"cap{key}_body": place_keycap(b, i) for i, (key, (b, _)) in enumerate(caps.items())},
-        **{f"cap{key}_legend": place_keycap(lg, i) for i, (key, (_, lg)) in enumerate(caps.items())},
+        **{f"cap{key}_{part}": place_keycap(lg, i) for i, (key, (_, lgs)) in enumerate(caps.items()) for part, lg in lgs.items()},
         **{f"switch{i + 1}": s for i, s in enumerate(switches)},
     }.items():
         export_stl(shape, OUT / "preview" / f"{name}.stl")
+
+    # Cap colors for render.py.
+    (OUT / "preview" / "caps.json").write_text(json.dumps({
+        key: {"body": FILAMENTS[cap_color][1], "icon": {part: FILAMENTS[c][1] for part, c in colors.items()}}
+        for key, _, cap_color, colors in KEYS
+    }, indent=2))
 
     shell.label, bottom.label, diffuser.label = "shell", "bottom", "diffuser"
     export_step(Compound(children=[shell, bottom, diffuser]), OUT / "panel.step")

@@ -1,13 +1,15 @@
-"""Keycaps for the panel: flat-top 1u MX caps with an inlaid two-color icon.
+"""Keycaps for the panel: flat-top 1u MX caps with an inlaid multi-color icon.
 
-Each cap is two parts, the body and the legend. The legend is the icon, cut
-LEGEND_DEPTH into the top face. The caps print face down, so the legend is the
-first layers; Bambu Studio gives each part its own filament.
+Each cap is the body plus one or more icon parts, cut LEGEND_DEPTH into the top
+face. The caps print face down, so the icon is the first layers; Bambu Studio
+gives each part its own filament.
 
-Icons: Lucide (https://lucide.dev, ISC license, see keycaps/icons/LICENSE-lucide.txt),
-with small edits so they print with a 0.4 mm nozzle (each SVG says what changed).
-Their strokes are turned into outlines with shapely; icon_feature_sizes() measures
-the result and panel.py checks it against MIN_LINE and MIN_GAP.
+Icons: SVGs in keycaps/icons/ on a 24-unit grid, drawn for this panel. Each
+shape's class names the icon part it belongs to (one color per part); shapes
+without a class go to the part "icon". Strokes are turned into outlines with
+shapely, and filled shapes with stroke="none" keep their exact outline.
+icon_feature_sizes() measures the result and panel.py checks it against
+MIN_LINE and MIN_GAP.
 """
 
 from math import atan, degrees
@@ -18,6 +20,7 @@ import svgelements as se
 from build123d import Align, Box, Cylinder, Face, Plane, Pos, RectangleRounded, Rot, Wire, extrude
 from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
 ICONS = Path(__file__).resolve().parent.parent / "keycaps" / "icons"
@@ -31,7 +34,7 @@ CAP_WALL = 1.3
 CAP_TOP_T = 1.8        # top thickness; the legend is cut into it
 CAP_CHAMFER = 0.5      # top edge
 
-LEGEND_DEPTH = 1.0     # deep enough that white over black doesn't look gray
+LEGEND_DEPTH = 1.2     # deep enough that a light icon over a dark cap stays bright
 
 # The icon is the first layers on the bed. For a 0.4 mm nozzle every white line
 # and every dark gap is kept to two extrusion widths or more, so neither gets
@@ -58,15 +61,24 @@ TAPER = degrees(atan((CAP_BASE - CAP_TOP) / 2 / CAP_H))
 
 
 # --------------------------------------------------------------------- icons
-def icon_outline(name: str, size: float = ICON_SIZE, line: float = ICON_LINE):
-    """The icon as shapely polygons in mm, centered on (0, 0), y up."""
+# Parts that touch (e.g. the rainbow's bands) are sampled separately, so their
+# shared edge can open a hairline gap. Each later part grows by this much into
+# such gaps, then gives way to the parts before it.
+_SEAM = 0.02
+
+
+def icon_parts(name: str, size: float = ICON_SIZE, line: float = ICON_LINE):
+    """{part: shapely polygons in mm}, centered on (0, 0), y up, in SVG order.
+    The parts don't overlap."""
     stroke = line / (size / 24.0)    # in icon units
     svg = se.SVG.parse(str(ICONS / f"{name}.svg"))
-    geoms = []
+    groups = {}
     for el in svg.elements():
         if not isinstance(el, se.Shape):
             continue
+        geoms = groups.setdefault(el.values.get("class") or "icon", [])
         filled = str(el.values.get("fill", "none")).lower() not in ("none", "")
+        stroked = str(el.values.get("stroke", "none")).lower() not in ("none", "")
         path = abs(se.Path(el))
         for sub in path.as_subpaths():
             sp = se.Path(sub)
@@ -77,15 +89,27 @@ def icon_outline(name: str, size: float = ICON_SIZE, line: float = ICON_LINE):
             closed = any(isinstance(seg, se.Close) for seg in sp)
             if closed and not np.allclose(pts[0], pts[-1]):
                 pts = np.vstack([pts, pts[:1]])
-            centerline = LineString(pts)
-            geoms.append(centerline.buffer(stroke / 2, cap_style="round", join_style="round", quad_segs=12))
+            if stroked:
+                centerline = LineString(pts)
+                geoms.append(centerline.buffer(stroke / 2, cap_style="round", join_style="round", quad_segs=12))
             if filled and closed and len(pts) > 3:
                 geoms.append(Polygon(pts).buffer(0))
-    shape = unary_union(geoms).simplify(0.01)
     s = size / 24.0
-    shape = affinity.translate(shape, -12, -12)
-    shape = affinity.scale(shape, s, -s, origin=(0, 0))   # svg y points down
-    return shape
+    parts, taken = {}, None
+    for part, geoms in groups.items():
+        shape = unary_union(geoms).simplify(0.01)
+        shape = affinity.translate(shape, -12, -12)
+        shape = affinity.scale(shape, s, -s, origin=(0, 0))   # svg y points down
+        if taken is not None:
+            shape = shape.buffer(_SEAM, join_style="mitre").difference(taken)
+        parts[part] = shape
+        taken = shape if taken is None else unary_union([taken, shape])
+    return parts
+
+
+def icon_outline(name: str):
+    """The whole icon, all parts together, as shapely polygons in mm."""
+    return unary_union(list(icon_parts(name).values()))
 
 
 def _pieces(geom):
@@ -110,12 +134,18 @@ def _narrowest(fits, lo: float = 0.2, hi: float = 3.0) -> float:
     return lo
 
 
-def icon_feature_sizes(name: str):
-    """(narrowest line, narrowest gap, margin to the flat top's edge), all in mm."""
-    shape = icon_outline(name)
-    # Lines: an opening of radius w/2 removes whatever is thinner than w.
-    line = _narrowest(lambda w: _largest_sliver(
+def _narrowest_line(shape) -> float:
+    # An opening of radius w/2 removes whatever is thinner than w.
+    return _narrowest(lambda w: _largest_sliver(
         shape.difference(shape.buffer(-w / 2, quad_segs=16).buffer(w / 2, quad_segs=16))) < _CORNER_AREA)
+
+
+def icon_feature_sizes(name: str):
+    """(narrowest line, narrowest gap, margin to the flat top's edge), all in mm.
+    Lines are measured per part (each color on its own); gaps and the margin on
+    the whole icon, since only the cap's color shows between parts."""
+    shape = icon_outline(name)
+    line = min(_narrowest_line(part) for part in icon_parts(name).values())
     # Gaps: a closing of radius w/2 fills whatever is narrower than w.
     gap = _narrowest(lambda w: _largest_sliver(
         shape.buffer(w / 2, quad_segs=16).buffer(-w / 2, quad_segs=16).difference(shape)) < _CORNER_AREA)
@@ -129,11 +159,11 @@ def icon_feature_sizes(name: str):
     return line, gap, margin
 
 
-def icon_faces(name: str):
-    shape = icon_outline(name)
+def _faces(shape):
     polys = list(shape.geoms) if isinstance(shape, MultiPolygon) else [shape]
     faces = []
     for p in polys:
+        p = orient(p)     # counterclockwise outline, so the face points up
         outer = Wire.make_polygon([(x, y, 0) for x, y in p.exterior.coords[:-1]])
         inners = [Wire.make_polygon([(x, y, 0) for x, y in r.coords[:-1]]) for r in p.interiors]
         faces.append(Face(outer, inners))
@@ -147,8 +177,8 @@ def _tapered(size: float, radius: float, z0: float, height: float):
 
 
 def make_keycap(icon: str):
-    """(body, legend) in cap coordinates: skirt bottom at z=0, top face at z=CAP_H,
-    the icon's top pointing to +y."""
+    """(body, {icon part: solid}) in cap coordinates: skirt bottom at z=0, top
+    face at z=CAP_H, the icon's top pointing to +y."""
     outer = _tapered(CAP_BASE, CAP_R_BASE, 0, CAP_H)
     top_edges = [e for e in outer.edges() if abs(e.center().Z - CAP_H) < 1e-3]
     outer = outer.chamfer(CAP_CHAMFER, None, top_edges)
@@ -163,12 +193,16 @@ def make_keycap(icon: str):
     )
     body = outer - cavity + (post - cross)
 
-    legend = None
-    for f in icon_faces(icon):
-        solid = extrude(Plane.XY.offset(CAP_H - LEGEND_DEPTH) * f, LEGEND_DEPTH)
-        legend = solid if legend is None else legend + solid
-    legend = legend & outer
-    return body - legend, legend
+    def inlay(shape):
+        solid = None
+        for f in _faces(shape):
+            piece = extrude(Plane.XY.offset(CAP_H - LEGEND_DEPTH) * f, LEGEND_DEPTH, dir=(0, 0, 1))
+            solid = piece if solid is None else solid + piece
+        return solid & outer
+
+    legends = {part: inlay(shape) for part, shape in icon_parts(icon).items()}
+    # One cut for the whole icon: cutting part by part leaves slivers where parts touch.
+    return body - inlay(icon_outline(icon)), legends
 
 
 def print_location():

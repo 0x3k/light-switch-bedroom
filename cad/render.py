@@ -8,6 +8,7 @@ Run after panel.py:  uv run cad/render.py
 Writes docs/img/*.png
 """
 
+import json
 from pathlib import Path
 
 import pyvista as pv
@@ -17,10 +18,7 @@ PREVIEW = HERE / "out" / "preview"
 IMG = HERE.parent / "docs" / "img"
 
 BODY = "#2b2b2e"
-BLACK = "#1c1c1e"
-WHITE = "#f2f1ee"
 GLOW = "#ffe2bf"
-INVERTED_CAPS = {"C"}   # keep in sync with cad/panel.py
 BOTTOM = "#e8e6e1"
 
 
@@ -39,10 +37,11 @@ def add_body(pl, opacity=1.0, caps=True):
     pl.add_mesh(load("shell"), color=BODY, specular=0.15, smooth_shading=False, opacity=opacity)
     pl.add_mesh(load("diffuser"), color=GLOW, ambient=0.9, diffuse=0.2)
     if caps:
-        for key in "ABC":
-            body, legend = (WHITE, BLACK) if key in INVERTED_CAPS else (BLACK, WHITE)
-            pl.add_mesh(load(f"cap{key}_body"), color=body, specular=0.15)
-            pl.add_mesh(load(f"cap{key}_legend"), color=legend, specular=0.1)
+        # Cap and icon colors, as panel.py wrote them.
+        for key, cap in json.loads((PREVIEW / "caps.json").read_text()).items():
+            pl.add_mesh(load(f"cap{key}_body"), color=cap["body"], specular=0.15)
+            for part, color in cap["icon"].items():
+                pl.add_mesh(load(f"cap{key}_{part}"), color=color, specular=0.1)
 
 
 def front_three_quarter():
