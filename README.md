@@ -74,7 +74,44 @@ The firmware is plain ESPHome; it validates and compiles on ESPHome 2026.12.
 The device also shows up in Home Assistant with:
 - **Panel light:** the light bar, so you can automate it, e.g. dim at night.
 - **Room color preset:** choosing one recolors the room lights, just like key C.
+- **Last connection problem** and **Last action error:** see [Status light](#status-light).
 - Wi-Fi signal, uptime and a restart button.
+
+### Status light
+
+The light bar is also the panel's status light. It uses the same colors everywhere:
+
+| Color | Means |
+|---|---|
+| Orange | No Wi-Fi |
+| Blue | On Wi-Fi, but no Home Assistant |
+| Purple | Home Assistant connected (startup only) |
+| Green | Ready, or back online |
+| Red | Home Assistant refused a key press |
+
+**At power-up** it shows a rainbow for 3 seconds, then fades through orange, blue, purple and green as the panel gets online. Two seconds after green it goes back to the panel light as it was (color, brightness, or off). A normal start takes about 15 seconds. If it stops on a color:
+- **Orange:** wrong Wi-Fi name or password, or out of range. After about a minute the panel also opens its fallback hotspot.
+- **Blue:** Home Assistant hasn't added the panel, or can't reach it on port 6053.
+- **Purple:** something other than Home Assistant connected, such as the ESPHome log viewer, and Home Assistant hasn't.
+
+**If a connection drops later** and stays down for 30 seconds, the light bar breathes slowly: orange for Wi-Fi, blue for Home Assistant. A Home Assistant restart that takes longer than that shows blue too. When the connection is back, the bar shows green briefly, then the panel light returns.
+
+**When you press a key:**
+
+| You see | Means |
+|---|---|
+| A short bright blip | Home Assistant did it. Only while the panel light is on, so it stays dark at night. |
+| 3 orange blinks | Not sent: no Wi-Fi |
+| 3 blue blinks | Not sent: Home Assistant isn't connected |
+| 3 red blinks | Home Assistant refused it. The reason is in **Last action error**, e.g. a mistyped action or the "Allow the device to perform Home Assistant actions" option turned off. |
+
+**At night:** while the panel light is off, status colors use a dim night brightness (`status_brightness_dark`, 15%; 0 keeps the bar dark). During a status display, double-tap key B to switch between normal and night brightness. That also sets whether the panel light comes back afterwards.
+
+**Afterwards:** **Last connection problem** in Home Assistant says what the last drop was and how long it lasted, e.g. "No Wi-Fi for 2 min 14 s". It records short drops too, before the light bar would show them. The log (`esphome logs`) also shows each drop, each Home Assistant connection with its version, and each refused action.
+
+To test it, disable the panel in Home Assistant for a minute: **Settings → Devices & services → ESPHome → Bedroom Panel → ⋮ → Disable**. The bar should breathe blue after 30 seconds, and go green and back to normal when you enable it again.
+
+The colors, brightness levels and timings are under `substitutions` in `firmware/bedroom-panel.yaml`. The rainbow and the breathing are also available as effects on the Panel light in Home Assistant.
 
 The board joins your IoT network over WPA2, which is fine. An ESP8266 can't join a WPA3-only network.
 

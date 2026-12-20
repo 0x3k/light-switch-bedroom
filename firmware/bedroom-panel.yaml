@@ -5,6 +5,11 @@
 #   Key B  single: nightstand on     long: nightstand off     double: panel LED on/off
 #   Key C  single: next color preset long: default color      double: next panel LED color
 #
+# The light bar doubles as a status light (README, "Status light"): one color
+# language for startup, lost connections and key presses. Orange = no Wi-Fi,
+# blue = no Home Assistant, purple = Home Assistant connected (startup),
+# green = ready / back online, red = Home Assistant refused a key press.
+#
 # Home Assistant side: after adopting the device, open
 #   Settings > Devices & services > ESPHome > Bedroom Panel > Configure
 # and enable "Allow the device to perform Home Assistant actions".
@@ -30,9 +35,26 @@ substitutions:
   long_press: 600ms   # hold at least this long for "long"
   double_gap: 300ms   # max pause between the two taps of a double tap
 
+  # ---- Status light ----
+  # Colors {red, green, blue} 0..1, in this order: 0 orange = no Wi-Fi,
+  # 1 blue = no Home Assistant, 2 purple = Home Assistant connected (startup),
+  # 3 green = ready / back online, 4 red = Home Assistant refused a key press.
+  status_colors: "{ {1.00f, 0.30f, 0.00f}, {0.00f, 0.25f, 1.00f}, {0.70f, 0.00f, 1.00f}, {0.00f, 1.00f, 0.00f}, {1.00f, 0.00f, 0.00f} }"
+  status_brightness: "0.6"        # 0..1, while the panel light is on
+  status_brightness_dark: "0.15"  # 0..1, while it is off (night); 0 keeps the bar dark
+  alert_after: "30"               # seconds a lost connection lasts before the bar shows it
+  boot_rainbow_time: 3s           # startup: rainbow before the first status color
+  boot_step_min: 1200ms           # startup: each status color shows at least this long
+  boot_ready_hold: 2s             # startup: how long green stays before the panel light returns
+
 esphome:
   name: ${name}
   friendly_name: ${friendly_name}
+  on_boot:
+    # Right after the LED is set up, before Wi-Fi starts.
+    priority: 700
+    then:
+      - script.execute: boot_show
 
 esp8266:
   board: nodemcuv2
@@ -45,6 +67,14 @@ logger:
 api:
   encryption:
     key: !secret bedroom_panel_api_key
+  on_client_connected:
+    - lambda: |-
+        ESP_LOGI("status", "API client connected: %.*s (%.*s)", (int) client_info.size(), client_info.c_str(),
+                 (int) client_address.size(), client_address.c_str());
+  on_client_disconnected:
+    - lambda: |-
+        ESP_LOGW("status", "API client disconnected: %.*s (%.*s)", (int) client_info.size(), client_info.c_str(),
+                 (int) client_address.size(), client_address.c_str());
 
 ota:
   # Updates are encrypted with the api key above.
@@ -68,6 +98,26 @@ globals:
     type: int
     restore_value: true
     initial_value: "0"
+  # What the light bar shows: 0 = the panel light, 1 = startup, 2 = a lost
+  # connection. LED feedback and the LED keys only act on the panel light (0).
+  - id: led_mode
+    type: int
+    initial_value: "1"
+  # The current problem: 0 = none, 1 = no Wi-Fi, 2 = no Home Assistant.
+  - id: problem_now
+    type: int
+    initial_value: "0"
+  # The panel light as it was before a status display, put back afterwards.
+  - id: led_user_on
+    type: bool
+  - id: led_user_br
+    type: float
+  - id: led_user_r
+    type: float
+  - id: led_user_g
+    type: float
+  - id: led_user_b
+    type: float
 
 # ---------------------------------------------------------------- panel LED
 # One 5 mm common-anode RGB LED behind the light bar; each color leg goes
@@ -106,6 +156,45 @@ light:
       green: 45%
       blue: 12%
     default_transition_length: 300ms
+    effects:
+      # A smooth hue cycle: the start of the startup light, and selectable in
+      # Home Assistant too. Its steps are neither published nor saved.
+      - lambda:
+          name: Rainbow
+          update_interval: 20ms
+          lambda: |-
+            static uint32_t start = 0;
+            if (initial_run) start = millis();
+            const uint32_t cycle = 3000;  // ms per full turn of the color wheel
+            const int hue = (int) (((millis() - start) % cycle) * 360 / cycle);
+            float r, g, b;
+            hsv_to_rgb(hue, 1.0f, 1.0f, r, g, b);
+            auto call = id(panel_led).turn_on();
+            call.set_rgb(r, g, b);
+            call.set_transition_length(0);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
+      # Slow breathing in the color of the current problem: orange = no Wi-Fi,
+      # blue = no Home Assistant. Shown while a connection is lost.
+      - lambda:
+          name: Status pulse
+          update_interval: 30ms
+          lambda: |-
+            static const float COLORS[][3] = ${status_colors};
+            static uint32_t start = 0;
+            if (initial_run) start = millis();
+            const float *c = COLORS[id(problem_now) == 1 ? 0 : 1];
+            const float level = id(led_user_on) ? ${status_brightness} : ${status_brightness_dark};
+            const float phase = ((millis() - start) % 2400) / 2400.0f;
+            const float breath = 0.2f + 0.8f * (0.5f - 0.5f * cosf(phase * 6.2832f));
+            auto call = id(panel_led).turn_on();
+            call.set_rgb(c[0], c[1], c[2]);
+            call.set_brightness(level * breath);
+            call.set_transition_length(0);
+            call.set_publish(false);
+            call.set_save(false);
+            call.perform();
 
 # ------------------------------------------------- room light color presets
 # Key C cycles through these. "default" means default_kelvin; the others are
@@ -126,33 +215,17 @@ select:
     optimistic: true
     restore_value: true
     set_action:
-      - if:
-          condition:
-            api.connected:
-          then:
-            - if:
-                condition:
-                  lambda: 'return x == "default";'
-                then:
-                  - homeassistant.action:
-                      action: light.turn_on
-                      data:
-                        entity_id: ${color_lights}
-                        color_temp_kelvin: ${default_kelvin}
-                else:
-                  - homeassistant.action:
-                      action: light.turn_on
-                      data:
-                        entity_id: ${color_lights}
-                        color_name: !lambda "return x;"
-            - script.execute: ack
-          else:
-            - script.execute: nack
+      # x only lives during this call; the script keeps its own copy while it
+      # waits for Home Assistant's answer.
+      - script.execute:
+          id: ha_color
+          color: !lambda "return x.str();"
 
 # ------------------------------------------------------------------ scripts
 script:
-  # Call a Home Assistant action, with LED feedback. Room and nightstand use
-  # homeassistant.turn_on/off, which works for lights and switches (smart plugs) alike.
+  # Call a Home Assistant action for a key. Room and nightstand use
+  # homeassistant.turn_on/off, which works for lights and switches (smart plugs)
+  # alike. Home Assistant answers each call: ack on success, action_failed on error.
   - id: ha_light
     mode: queued
     parameters:
@@ -162,46 +235,141 @@ script:
       - if:
           condition:
             api.connected:
+              state_subscription_only: true
           then:
             - homeassistant.action:
                 action: !lambda "return svc;"
                 data:
                   entity_id: !lambda "return targets;"
-            - script.execute: ack
+                on_success:
+                  - script.execute: ack
+                on_error:
+                  - script.execute:
+                      id: action_failed
+                      what: !lambda "return svc;"
+                      error: !lambda "return error;"
           else:
             - script.execute: nack
 
-  # A short bright blip to confirm a press. Skipped while the LED is off,
-  # so the panel stays dark at night.
+  # Recolor the room lights: "default" sets default_kelvin, anything else is a
+  # CSS color name.
+  - id: ha_color
+    mode: queued
+    parameters:
+      color: string
+    then:
+      - if:
+          condition:
+            api.connected:
+              state_subscription_only: true
+          then:
+            - if:
+                condition:
+                  lambda: 'return color == "default";'
+                then:
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${color_lights}
+                        color_temp_kelvin: ${default_kelvin}
+                      on_success:
+                        - script.execute: ack
+                      on_error:
+                        - script.execute:
+                            id: action_failed
+                            what: "light.turn_on default color"
+                            error: !lambda "return error;"
+                else:
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${color_lights}
+                        color_name: !lambda "return color;"
+                      on_success:
+                        - script.execute: ack
+                      on_error:
+                        - script.execute:
+                            id: action_failed
+                            what: !lambda 'return "light.turn_on color " + color;'
+                            error: !lambda "return error;"
+          else:
+            - script.execute: nack
+
+  # Home Assistant did it: a short bright blip. Skipped while the panel light is
+  # off (so it stays dark at night) and while the bar shows a status.
   - id: ack
     mode: restart
     then:
       - if:
           condition:
-            light.is_on: panel_led
+            and:
+              - lambda: "return id(led_mode) == 0;"
+              - light.is_on: panel_led
           then:
             - light.turn_on:
                 id: panel_led
                 brightness: 100%
                 flash_length: 150ms
 
-  # A red flash: the press did nothing because Home Assistant is not connected.
+  # The press couldn't be sent: 3 blinks in the color of what is missing,
+  # orange = no Wi-Fi, blue = no Home Assistant.
   - id: nack
     mode: restart
     then:
-      - light.turn_on:
-          id: panel_led
-          red: 100%
-          green: 0%
-          blue: 0%
-          brightness: 60%
-          flash_length: 400ms
+      - script.execute:
+          id: blink
+          color: !lambda "return wifi::global_wifi_component->is_connected() ? 1 : 0;"
+          times: 3
+
+  # Home Assistant refused a press: 3 red blinks; the reason goes to the
+  # "Last action error" sensor and the log.
+  - id: action_failed
+    mode: queued
+    parameters:
+      what: string
+      error: string
+    then:
+      - lambda: |-
+          ESP_LOGW("status", "Home Assistant refused %s: %s", what.c_str(), error.c_str());
+          id(last_action_error).publish_state(what + ": " + error);
+      - script.execute:
+          id: blink
+          color: 4
+          times: 3
+
+  # Blink a status color (index into status_colors). Each blink is a flash, so
+  # the light goes back to what it was by itself. Not while the bar shows a
+  # status: that already says what is wrong.
+  - id: blink
+    mode: restart
+    parameters:
+      color: int
+      times: int
+    then:
+      - if:
+          condition:
+            lambda: "return id(led_mode) == 0;"
+          then:
+            - repeat:
+                count: !lambda "return times;"
+                then:
+                  - lambda: |-
+                      static const float COLORS[][3] = ${status_colors};
+                      const float *c = COLORS[color];
+                      auto call = id(panel_led).turn_on();
+                      call.set_rgb(c[0], c[1], c[2]);
+                      call.set_brightness(id(panel_led).remote_values.is_on() ? ${status_brightness} : ${status_brightness_dark});
+                      call.set_flash_length(200);
+                      call.set_publish(false);
+                      call.perform();
+                  - delay: 450ms
 
   # Advance the panel LED to the next color. Brightness is left as it is.
   - id: led_next_color
     mode: restart
     then:
       - lambda: |-
+          if (id(led_mode) != 0) return;
           // {red, green, blue}, 0..1
           static const float COLORS[][3] = {
             {1.00f, 0.45f, 0.12f},  // warm white
@@ -218,6 +386,125 @@ script:
           auto call = id(panel_led).turn_on();
           call.set_rgb(c[0], c[1], c[2]);
           call.perform();
+
+  # Remember the panel light as it is, to put back after a status display.
+  - id: led_save
+    then:
+      - lambda: |-
+          auto &v = id(panel_led).remote_values;
+          id(led_user_on) = v.is_on();
+          id(led_user_br) = v.get_brightness();
+          id(led_user_r) = v.get_red();
+          id(led_user_g) = v.get_green();
+          id(led_user_b) = v.get_blue();
+
+  # Put the panel light back. When it was off, fade out while putting its
+  # color back, so turning it on later shows that color.
+  - id: led_restore
+    then:
+      - lambda: |-
+          auto call = id(led_user_on) ? id(panel_led).turn_on() : id(panel_led).turn_off();
+          call.set_brightness(id(led_user_br));
+          call.set_rgb(id(led_user_r), id(led_user_g), id(led_user_b));
+          call.set_transition_length(1000);
+          call.perform();
+
+  # Fade to a solid status color (index into status_colors), at the normal or
+  # the night brightness. Status colors are never saved as the panel light.
+  - id: status_color
+    parameters:
+      color: int
+    then:
+      - lambda: |-
+          static const float COLORS[][3] = ${status_colors};
+          static const char *const NAMES[] = {"orange, no Wi-Fi", "blue, no Home Assistant",
+                                              "purple, Home Assistant connected", "green, ready", "red"};
+          const float *c = COLORS[color];
+          ESP_LOGI("status", "Light bar: %s", NAMES[color]);
+          auto call = id(panel_led).turn_on();
+          call.set_brightness(id(led_user_on) ? ${status_brightness} : ${status_brightness_dark});
+          call.set_rgb(c[0], c[1], c[2]);
+          call.set_transition_length(600);
+          call.set_save(false);
+          call.perform();
+
+  # Startup: a rainbow, then one solid color for each step of getting online,
+  # then the panel light as it was.
+  - id: boot_show
+    mode: single
+    then:
+      - script.execute: led_save
+      - lambda: |-
+          id(last_problem).publish_state("None since start");
+          id(last_action_error).publish_state("None since start");
+          auto call = id(panel_led).turn_on();
+          call.set_brightness(id(led_user_on) ? ${status_brightness} : ${status_brightness_dark});
+          call.set_effect("Rainbow");
+          call.set_save(false);
+          call.perform();
+      - delay: ${boot_rainbow_time}
+      # Stop the rainbow on its current color; status_color then fades from it.
+      # (ESPHome drops the fade when one call both stops an effect and fades.)
+      - lambda: |-
+          auto call = id(panel_led).turn_on();
+          call.set_effect("None");
+          call.set_save(false);
+          call.perform();
+      - script.execute: {id: status_color, color: 0}
+      - delay: ${boot_step_min}
+      - wait_until:
+          condition:
+            wifi.connected:
+      - script.execute: {id: status_color, color: 1}
+      - delay: ${boot_step_min}
+      - wait_until:
+          condition:
+            api.connected:
+      - script.execute: {id: status_color, color: 2}
+      - delay: ${boot_step_min}
+      # Ready: Home Assistant has subscribed to the panel's states, so it has
+      # finished setting the panel up. Other API clients (like the ESPHome log
+      # viewer) only get as far as purple.
+      - wait_until:
+          condition:
+            api.connected:
+              state_subscription_only: true
+      - script.execute: {id: status_color, color: 3}
+      - delay: ${boot_ready_hold}
+      - script.execute: led_restore
+      - lambda: |-
+          id(led_mode) = 0;
+          ESP_LOGI("status", "Startup done");
+
+  # A connection has been lost for alert_after seconds: breathe in its color.
+  - id: alert_start
+    mode: single
+    then:
+      - script.execute: led_save
+      - lambda: |-
+          id(led_mode) = 2;
+          ESP_LOGW("status", "Light bar: showing the lost connection");
+          auto call = id(panel_led).turn_on();
+          call.set_brightness(0.01f);  // the effect sets the real level from the first frame
+          call.set_effect("Status pulse");
+          call.set_save(false);
+          call.perform();
+
+  # Back online: green for a moment, then the panel light as it was.
+  - id: alert_end
+    mode: single
+    then:
+      - lambda: |-
+          auto call = id(panel_led).turn_on();
+          call.set_effect("None");
+          call.set_save(false);
+          call.perform();
+      - script.execute: {id: status_color, color: 3}
+      - delay: 1500ms
+      - script.execute: led_restore
+      - lambda: |-
+          id(led_mode) = 0;
+          ESP_LOGI("status", "Light bar: back to the panel light");
 
 # --------------------------------------------------------------------- keys
 # Each key switches its pin to GND. Pattern order matters: double, long, single.
@@ -283,7 +570,14 @@ binary_sensor:
           - ON for at most 400ms
           - OFF for at least 50ms
         then:
-          - light.toggle: panel_led
+          - lambda: |-
+              if (id(led_mode) == 0) {
+                id(panel_led).toggle().perform();
+              } else {
+                // During a status display: switch it between the normal and the
+                // night brightness, and choose whether the panel light comes back.
+                id(led_user_on) = !id(led_user_on);
+              }
       - timing: # long press: nightstand off
           - ON for at least ${long_press}
         then:
@@ -338,7 +632,67 @@ binary_sensor:
   - platform: status
     name: "Status"
 
+# ----------------------------------------------------------- connection watch
+# Tracks Wi-Fi and Home Assistant after startup. A lost connection is logged
+# and, once it lasts alert_after seconds, shown on the light bar. When it ends,
+# "Last connection problem" says what it was and how long it lasted.
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          static int last = 0;   // problem on the previous run
+          static int worst = 0;  // 1 if Wi-Fi was lost at any point of this problem
+          static uint32_t since = 0;
+          if (id(led_mode) == 1) return;  // startup shows its own steps
+          const uint32_t now = millis();
+          int problem = 0;
+          if (!wifi::global_wifi_component->is_connected()) {
+            problem = 1;
+          } else if (!api::global_api_server->is_connected(true)) {
+            problem = 2;
+          }
+          id(problem_now) = problem;
+          if (problem != last) {
+            if (last == 0) {
+              since = now;
+              worst = problem;
+            }
+            if (problem == 1) worst = 1;
+            if (problem == 1) ESP_LOGW("status", "Lost Wi-Fi");
+            if (problem == 2) ESP_LOGW("status", "Home Assistant not connected");
+            if (problem == 0) {
+              const uint32_t s = (now - since) / 1000;
+              char text[64];
+              snprintf(text, sizeof(text), "%s for %u min %02u s", worst == 1 ? "No Wi-Fi" : "No Home Assistant",
+                       (unsigned) (s / 60), (unsigned) (s % 60));
+              id(last_problem).publish_state(text);
+              ESP_LOGI("status", "Back online. %s", text);
+            }
+            last = problem;
+          }
+          if (problem != 0 && id(led_mode) == 0 && now - since >= ${alert_after} * 1000UL &&
+              !id(alert_start).is_running()) {
+            id(alert_start).execute();
+          }
+          if (problem == 0 && id(led_mode) == 2 && !id(alert_end).is_running()) {
+            id(alert_end).execute();
+          }
+
 # -------------------------------------------------------------- diagnostics
+text_sensor:
+  - platform: template
+    id: last_problem
+    name: "Last connection problem"
+    icon: mdi:wifi-alert
+    entity_category: diagnostic
+    update_interval: never
+  - platform: template
+    id: last_action_error
+    name: "Last action error"
+    icon: mdi:alert-circle-outline
+    entity_category: diagnostic
+    update_interval: never
+
 sensor:
   - platform: wifi_signal
     name: "Wi-Fi signal"
