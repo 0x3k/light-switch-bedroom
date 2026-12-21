@@ -27,6 +27,9 @@ substitutions:
   color_lights: !secret bedroom_panel_color_lights
   # The "default" color for key C, as a color temperature in kelvin.
   default_kelvin: "3400"
+  # The "purple" preset, as a hue in degrees at full saturation. Lower is
+  # bluer (240 = blue), higher is pinker (300 = magenta).
+  purple_hue: "270"
 
   # ---- Panel LED wiring ----
   # "false" = common-cathode RGB LED (long leg to GND)
@@ -210,8 +213,9 @@ light:
             call.perform();
 
 # ------------------------------------------------- room light color presets
-# Key C cycles through these. "default" means default_kelvin; the others are
-# CSS color names that Home Assistant understands (light.turn_on color_name).
+# Key C cycles through these. "default" means default_kelvin and "purple" means
+# purple_hue (CSS "purple" is close to magenta on bulbs). The others are CSS
+# color names that Home Assistant understands (light.turn_on color_name).
 # The select also shows up in Home Assistant, so you can pick a preset there.
 select:
   - platform: template
@@ -222,7 +226,7 @@ select:
       - "default"
       - "darkorange"
       - "orangered"
-      - "mediumpurple"
+      - "purple"
       - "dodgerblue"
     initial_option: "default"
     optimistic: true
@@ -264,8 +268,8 @@ script:
           else:
             - script.execute: nack
 
-  # Recolor the room lights: "default" sets default_kelvin, anything else is a
-  # CSS color name.
+  # Recolor the room lights: "default" sets default_kelvin, "purple" sets
+  # purple_hue, anything else is a CSS color name.
   - id: ha_color
     mode: queued
     parameters:
@@ -293,18 +297,37 @@ script:
                             what: "light.turn_on default color"
                             error: !lambda "return error;"
                 else:
-                  - homeassistant.action:
-                      action: light.turn_on
-                      data:
-                        entity_id: ${color_lights}
-                        color_name: !lambda "return color;"
-                      on_success:
-                        - script.execute: ack
-                      on_error:
-                        - script.execute:
-                            id: action_failed
-                            what: !lambda 'return "light.turn_on color " + color;'
-                            error: !lambda "return error;"
+                  - if:
+                      condition:
+                        lambda: 'return color == "purple";'
+                      then:
+                        # A template, so Home Assistant gets a list, not a string.
+                        - homeassistant.action:
+                            action: light.turn_on
+                            data:
+                              entity_id: ${color_lights}
+                            data_template:
+                              hs_color: "{{ [${purple_hue}, 100] }}"
+                            on_success:
+                              - script.execute: ack
+                            on_error:
+                              - script.execute:
+                                  id: action_failed
+                                  what: "light.turn_on purple"
+                                  error: !lambda "return error;"
+                      else:
+                        - homeassistant.action:
+                            action: light.turn_on
+                            data:
+                              entity_id: ${color_lights}
+                              color_name: !lambda "return color;"
+                            on_success:
+                              - script.execute: ack
+                            on_error:
+                              - script.execute:
+                                  id: action_failed
+                                  what: !lambda 'return "light.turn_on color " + color;'
+                                  error: !lambda "return error;"
           else:
             - script.execute: nack
 
